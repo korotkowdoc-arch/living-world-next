@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {runBudgetedNarration} from '../worker/budgeted-narration.mjs';
+function fixture(){const calls=[];return {calls,args:{userId:'u',requestId:'r',inputTokenUpperBound:100,maxOutputTokens:50,rates:{input:1000000,output:2000000},reserve:async(...a)=>{calls.push(['reserve',...a]);return 'reserved'},generate:async()=>{calls.push(['generate']);return {text:'scene',usage:{inputTokens:80,outputTokens:20}}},settle:async(...a)=>{calls.push(['settle',...a]);return 'settled'}}};}
+test('reserve before dispatch and settle actual usage',async()=>{const {args,calls}=fixture();assert.equal((await runBudgetedNarration(args)).actualMicros,120);assert.deepEqual(calls,[['reserve','u','r',200],['generate'],['settle','u','r',120]]);});
+test('duplicate or exhausted budget never dispatches',async()=>{for(const status of ['duplicate','budget_exceeded','not_enabled']){const {args}=fixture();args.reserve=async()=>status;args.generate=async()=>assert.fail('dispatch');assert.equal((await runBudgetedNarration(args)).status,status);}});
+test('ambiguous provider failure retains reservation',async()=>{const {args,calls}=fixture();args.generate=async()=>{throw Error('timeout')};assert.equal((await runBudgetedNarration(args)).status,'reconciliation_required');assert.equal(calls.length,1);});
+test('missing usage and failed settlement withhold output',async()=>{for(const patch of [{generate:async()=>({text:'scene'})},{settle:async()=>{throw Error('offline')}}]){const {args}=fixture();const r=await runBudgetedNarration({...args,...patch});assert.deepEqual(r,{status:'reconciliation_required'});}});
