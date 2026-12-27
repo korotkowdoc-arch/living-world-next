@@ -7,7 +7,7 @@ import {taskSaveReview} from './task-tracker.mjs';
 import {sceneSaveAudit,isSceneMemory} from './scene-memory-routing.mjs';
 import {replay,replayWithCheckpoint,validateScene,needsStatePreflight,validateProjectedAppend} from './continuity.mjs';
 import {draftEvidenceCoverage} from './annotation-passages.mjs';
-import {parseStoryDate} from './world-time.mjs';
+import {temporalAppendReview} from './world-time.mjs';
 /** Advisory text diagnostics: never infer an event or reject a scene from a phrase. */
 export function narrativeDraftReview(body,scenes=[]){
  const text=typeof body==='string'?body:'';
@@ -39,6 +39,9 @@ export function reviewSceneDraft(memory,{body,events=[],directives=[],world_time
  const checked=validateScene({body,events,directives,worldTime:world_time});
  const result={ok:checked.ok,errors:[...checked.errors],warnings:[],changes:[],omitted_changes:0,saved:false,canonical:false};
  if(!checked.ok)return result;
+ result.temporal_review=temporalAppendReview(memory?.scenes||[],world_time,{complete:memory?.complete===true});
+ result.warnings.push(...result.temporal_review.warnings);
+ if(!result.temporal_review.ok){result.ok=false;result.errors.push(...result.temporal_review.errors);return result;}
  result.narrative_review=narrativeDraftReview(body,memory?.scenes||[]);
  result.evidence_coverage=draftEvidenceCoverage(body,events);
  result.extraction_routing=sceneSaveAudit(body,events);
@@ -51,9 +54,6 @@ export function reviewSceneDraft(memory,{body,events=[],directives=[],world_time
  const rejected=validateProjectedAppend(history,after,id,events);
  if(!rejected.ok){result.ok=false;result.errors.push(...rejected.errors);return result;}
  result.state_delta=compareRegistryState(before,after,{sceneId:id});
- const clock=parseStoryDate(scenes.at(-1)?.world_time),next=parseStoryDate(world_time);
- if(world_time&&!next)result.warnings.push('Время не имеет точного формата; длительность не установлена.');
- if(clock&&next&&next.order<clock.order&&(clock.precision===next.precision||clock.day!==next.day))result.warnings.push('Дата раньше последней сцены: проверь флешбэк или выбери альтернативную ветку.');
  if(!memory?.complete)result.warnings.push('Неполная история: показана только проверка доступной памяти.');
  const changes=[];
  for(const kind of ['people','relationships','knowledge','balances','items','stock','obligations','worldFacts','plans','offscreen','effective_outfits']){
