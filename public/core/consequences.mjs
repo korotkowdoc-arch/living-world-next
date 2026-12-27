@@ -33,3 +33,21 @@ export function consequenceView(projection={},opts={}){
  next_offset:Math.max(current.length,resolved.length)>offset+limit?offset+limit:null,memory_complete:opts.complete!==false,
  policy:'Recorded consequences remain until a scene records their change. Allegations and disputed consequences are not proof of guilt. Resolution is not forgiveness, restored trust, healed injuries or restitution unless separately evidenced.'};
 }
+
+/** Director-only physical continuity. No inferred diagnosis, recovery or death. */
+export function healthContinuity(projection={},scenes=[],{actors=[],complete=true,limit=8}={}){
+ const policy='Recorded health episodes, physical consequences and health transitions are independent. No automatic healing, diagnosis, incapacity, death or resurrection. Review actual limitations before actions.';
+ if(!complete)return {status:'incomplete_history',records:[],total:0,omitted:0,policy};
+ const ancestry=new Set(scenes.map(s=>s.id)),focus=new Set(actors),groups=new Map();
+ for(const r of projection.worldFacts||[]){
+  if(!ancestry.has(r.source?.scene_id)||!r.actor||focus.size&&!focus.has(r.actor))continue;
+  const kind=r.player_life_version===1&&r.life_kind==='health_episode'?'health_episode':r.consequence_version===1&&r.consequence_kind==='physical'?'physical_consequence':r.dynamics_version===1&&r.dynamics_kind==='life_transition'&&r.transition_kind==='health'?'health_transition':null;
+  if(!kind)continue;
+  if(!groups.has(r.actor))groups.set(r.actor,[]);
+  groups.get(r.actor).push({kind,id:r.record_id,status:r.status,severity:r.severity??null,description:String(r.description??r.title??'').slice(0,300),source:r.source});
+ }
+ const rows=[...groups].map(([actor,entries])=>({actor,records:entries.slice(-8).reverse(),record_count:entries.length,omitted_records:Math.max(0,entries.length-8),open_review_count:entries.filter(e=>!['resolved','completed','cancelled'].includes(e.status)).length}));
+ rows.sort((a,b)=>b.open_review_count-a.open_review_count||a.actor.localeCompare(b.actor));
+ const cap=Math.max(1,Math.min(16,Math.floor(Number(limit)||8)));
+ return {status:'review_only',records:rows.slice(0,cap),total:rows.length,omitted:Math.max(0,rows.length-cap),policy};
+}
