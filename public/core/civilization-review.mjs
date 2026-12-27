@@ -89,6 +89,27 @@ function scheduledFunds(records,projection,to){
    certainty:'schedule_review_not_debt_or_transfer'};
  }).sort((a,b)=>(b.possible_shortfall??-1)-(a.possible_shortfall??-1)||a.actor.localeCompare(b.actor)||a.currency.localeCompare(b.currency));
 }
+/** Aggregate separate recorded payment pressures without posting a ledger event.
+ * Only accepted unpaid expense shares and unreviewed payment schedules qualify.
+ * Income, proposed expenses and future commitments are deliberately not netted. */
+function resourceExposure(records,projection,to,scheduled){
+ const groups=new Map(),balances=new Map(),seen=new Set();
+ const group=(actor,currency)=>{const k=key(actor,currency);if(!groups.has(k))groups.set(k,{actor,currency,schedule:0,shares:0,share_count:0,share_records:[],schedule_count:0});return groups.get(k);};
+ for(const b of projection.balances||[])balances.set(key(b.actor,b.currency),b);
+ for(const s of scheduled){const g=group(s.actor,s.currency);g.schedule=s.scheduled_review_amount;g.schedule_count=s.schedule_count;}
+ for(const r of records){
+  if(r.player_life_version!==1||r.life_kind!=='expense_share'||r.status!=='accepted'||!r.source?.scene_id||!r.key||!r.actor||!r.currency||!Number.isSafeInteger(r.amount)||r.amount<=0)continue;
+  const due=parseStoryDate(r.due_at);if(!due||due.order>to.order||seen.has(r.key))continue;seen.add(r.key);
+  const g=group(r.actor,r.currency);g.shares=g.shares===null||!Number.isSafeInteger(g.shares+r.amount)?null:g.shares+r.amount;
+  g.share_count++;if(g.share_records.length<4)g.share_records.push({key:r.key,recipient:r.host,amount:r.amount,due_at:due.literal,source:r.source});
+ }
+ return [...groups.values()].map(g=>{
+  const b=balances.get(key(g.actor,g.currency)),balance=b?.known===true&&Number.isSafeInteger(b.balance)?b.balance:null;
+  const total=g.schedule!==null&&g.shares!==null&&Number.isSafeInteger(g.schedule+g.shares)?g.schedule+g.shares:null;
+  const delta=total!==null&&balance!==null?total-balance:null;
+  return {actor:g.actor,currency:g.currency,scheduled_review_amount:g.schedule,accepted_share_review_amount:g.shares,combined_review_amount:total,recorded_balance:balance,recorded_balance_source:balance!==null?b.source??null:null,possible_shortfall:Number.isSafeInteger(delta)?Math.max(0,delta):null,schedule_count:g.schedule_count,share_count:g.share_count,share_records:g.share_records,omitted_shares:g.share_count-g.share_records.length,certainty:'combined_review_not_debt_or_transfer'};
+ }).sort((a,b)=>(b.possible_shortfall??-1)-(a.possible_shortfall??-1)||a.actor.localeCompare(b.actor)||a.currency.localeCompare(b.currency));
+}
 function reviewQueue(candidates,from,to){
  const rows=[],seen=new Set();
  for(const c of candidates){
@@ -106,13 +127,14 @@ export function civilizationReview(projection={},candidates=[],{clock,until,comp
  if(!complete||!from||!to||to.order<from.order)return {status:'unavailable',reason:'complete history and comparable exact clock required'};
  if(pending)return {status:'player_choice_pending',policy:'Do not advance or complete any obligation while a player choice is pending.'};
  limit=Math.max(1,Math.min(12,Number.isInteger(limit)?limit:10));
- const records=projection.worldFacts||[];
+ const records=projection.worldFacts||[],scheduled=scheduledFunds(records,projection,to);
  return {status:'review_only',from:from.literal,until:to.literal,
   schedule_conflicts:page(conflicts(scheduleRows(records,from,to)),limit),
   routine_review_truncated:Math.floor(to.order/1440)-Math.floor(from.order/1440)>31,
-  scheduled_funds:page(scheduledFunds(records,projection,to),limit),
+  scheduled_funds:page(scheduled,limit),
+  resource_exposure:page(resourceExposure(records,projection,to,scheduled),limit),
   due_queue:page(reviewQueue(candidates,from,to),limit),
-  policy:'Narrator only. Review overlapping recorded appointments, recurring routines and aggregate scheduled payments before selecting autonomous actions. A schedule is not attendance, debt, payment, or proof of knowledge; same-day deadlines are not midnight deadlines. Resolve by evidence and character choice, never by automatic completion. Recompute from the next saved head.'};
+  policy:'Narrator only. Review overlapping recorded appointments, recurring routines and aggregate scheduled payments and accepted unpaid household shares before selecting autonomous actions. A schedule is not attendance, debt, payment, or proof of knowledge; same-day deadlines are not midnight deadlines. Resolve by evidence and character choice, never by automatic completion. Recompute from the next saved head.'};
 }
 
 /** Strict priority tiers, then fair rounds across categories. Previously the
