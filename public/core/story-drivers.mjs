@@ -99,3 +99,58 @@ export function storyDriverPrompt(drivers=[]){
  return 'ПРОВЕРЕННЫЕ НЕРЕШЁННЫЕ МОТИВЫ И ГРАНИЦЫ (не сценарий с обязательными событиями):\n'+
  lines.join('\n')+'\nГерои могут первыми высказывать желания, отвергать предложения, настаивать и действовать. Не заставляй их спрашивать разрешение на каждую реплику и не форсируй компромисс. Не выводи из намерения совершившийся факт.';
 }
+
+/** Director-only continuity of explicitly recorded interpersonal conflicts.
+ * No inferred hostility, guilt, escalation, alliance or reconciliation. */
+export function conflictContinuity(projection={},scenes=[],directives=[],{actors=[],complete=true,limit=8}={}){
+ const policy='Recorded conflict context only. Author boundaries, directional attitudes, actual episodes, contests and attributed consequences are distinct. No automatic escalation, retaliation, reconciliation, guilt or player action.';
+ if(!complete)return {status:'incomplete_history',records:[],total:0,omitted:0,policy};
+ const positions=new Map(scenes.map((s,i)=>[s.id,i])),valid=s=>positions.has(s?.scene_id),focus=new Set(actors),pairs=new Map();
+ const ensure=(a,b)=>{
+  if(!text(a)||!text(b)||a===b)return null;
+  const k=pairKey(a,b);
+  if(!pairs.has(k))pairs.set(k,{actors:[a,b].sort(),boundaries:[],attitudes:[],episodes:[],episode_count:0,contests:[],consequences:[],last:-1});
+  return pairs.get(k);
+ };
+ const stamp=(p,s)=>{p.last=Math.max(p.last,positions.get(s?.scene_id)??-1);};
+ for(const lock of extractLocks(directives.filter(d=>d?.active!==false))){
+  const p=ensure(lock.a,lock.b);if(p)p.boundaries.push({forbid_reconciliation:!!lock.forbid_reconciliation,forbid_respect:!!lock.forbid_respect});
+ }
+ for(const r of projection.relationships||[]){
+  if(!valid(r.source))continue;
+  const fields=(r.relationship_fields||[]).filter(f=>valid(f.source));
+  const stance=valid(r.stance_source??r.source)?r.stance??null:null;
+  if(!negative.has(text(stance).toLowerCase())&&!fields.some(f=>['hatred','resentful','distrusted','disrespected'].includes(f.value)))continue;
+  ensure(r.a,r.b);
+ }
+ const rows=(projection.worldFacts||[]).filter(r=>valid(r.source));
+ for(const r of rows){
+  if(r.dynamics_version===1&&r.dynamics_kind==='bond'&&r.bond_type==='rivalry'&&['active','strained','estranged'].includes(r.status))ensure(r.actor,r.counterparty);
+  if(r.dynamics_version===1&&r.dynamics_kind==='contest'&&['open','negotiating'].includes(r.status)&&r.actors?.length===2)ensure(...r.actors);
+ }
+ const accepted=new Set((projection.relationship_history||[]).filter(r=>valid(r.source)).map(r=>JSON.stringify([r.source.scene_id,r.source.event_id])));
+ for(const s of scenes)for(const e of s.events||[]){
+  if(e.type!=='world'||e.interaction_version!==1||!accepted.has(JSON.stringify([s.id,e.id]))||e.actors?.length!==2||!['conflict','betrayal','competition','cooperation','support'].includes(e.interaction_kind))continue;
+  const p=['conflict','betrayal','competition'].includes(e.interaction_kind)?ensure(...e.actors):pairs.get(pairKey(...e.actors));
+  if(!p)continue;
+  const source={scene_id:s.id,event_id:e.id,world_time:s.world_time??null};
+  p.episode_count++;p.episodes.push({kind:e.interaction_kind,description:text(e.description).slice(0,240),outcome:text(e.outcome).slice(0,240)||null,source});
+  if(p.episodes.length>6)p.episodes.shift();stamp(p,source);
+ }
+ for(const r of projection.relationships||[]){
+  const p=pairs.get(pairKey(r.a,r.b));if(!p||!valid(r.source))continue;
+  p.attitudes.push({from:r.a,to:r.b,stance:valid(r.stance_source??r.source)?r.stance??null:null,fields:(r.relationship_fields||[]).filter(f=>valid(f.source)).slice(0,10).map(f=>({field:f.field,value:f.value,source:f.source})),source:r.source});stamp(p,r.source);
+ }
+ for(const r of rows){
+  const pair=r.dynamics_version===1&&r.dynamics_kind==='contest'&&r.actors?.length===2?r.actors:r.consequence_version===1&&r.actor&&r.responsible?[r.actor,r.responsible]:r.dynamics_version===1&&r.dynamics_kind==='bond'&&r.bond_type==='rivalry'?[r.actor,r.counterparty]:null;
+  if(!pair)continue;
+  const p=pairs.get(pairKey(...pair));if(!p)continue;
+  const item={id:r.record_id,key:r.key,status:r.status,title:text(r.title??r.description).slice(0,240),source:r.source};
+  if(r.consequence_version===1)p.consequences.push({...item,affected:r.actor,recorded_responsible:r.responsible,certainty:'recorded_attribution_not_proof_of_guilt'});
+  else p.contests.push({...item,kind:r.dynamics_kind});
+  stamp(p,r.source);
+ }
+ const ranked=[...pairs.values()].filter(p=>!focus.size||p.actors.some(a=>focus.has(a))).sort((a,b)=>Number(b.boundaries.length>0)-Number(a.boundaries.length>0)||b.last-a.last||a.actors.join().localeCompare(b.actors.join()));
+ const cap=Math.max(1,Math.min(16,Math.floor(Number(limit)||8)));
+ return {status:'review_only',records:ranked.slice(0,cap).map(({last,...p})=>({...p,episodes:p.episodes.reverse(),omitted_episodes:p.episode_count-p.episodes.length,contest_count:p.contests.length,consequence_count:p.consequences.length,contests:p.contests.slice(0,6),consequences:p.consequences.slice(0,6)})),total:ranked.length,omitted:Math.max(0,ranked.length-cap),policy};
+}

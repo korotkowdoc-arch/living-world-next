@@ -30,7 +30,7 @@ import {parseStoryDate} from './world-time.mjs';
 import {routineWindow} from './living-world.mjs';
 import {characterAge} from './character-state.mjs';
 import {familyDutyWindow,paymentScheduleWindow} from './world-dynamics.mjs';
-import {storyDrivers} from './story-drivers.mjs';
+import {storyDrivers,conflictContinuity} from './story-drivers.mjs';
 import {menuPreferences} from './game-menu.mjs';
 import {explicitGoalTasks} from './menu-history.mjs';
 import {playerPersonalLife} from './personal-menu.mjs';
@@ -436,6 +436,7 @@ export function prepareStoryTurn(scenes=[],projection={},directives=[],opts={}){
  if(opts.complete===false)warnings.push('История неполна; кандидаты не охватывают все события.');
  return {head_scene_id:last?.id??null,clock:clock?.literal??null,target_time:proposed?.literal??null,elapsed_story_minutes:interval,
   memory_complete:opts.complete!==false,personality_evolution:personalityEvolution(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false,advanced}),individual_memory:individualMemory(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),causal_memory:causalMemory(projection,scenes,{actors:[...new Set([...focus,...protectedActors])],clock:clock?.literal,complete:opts.complete!==false}),recent_state:recentRegistryState(projection,scenes,{actors:[...new Set([...focus,...protectedActors])],complete:opts.complete!==false}),active_tasks:activeTaskRecall(projection,[...new Set([...focus,...protectedActors])],{priorities:preferences.priorities,clock:clock?.literal,complete:opts.complete!==false}),player_priorities:preferences.priorities,simulation_settings:preferences.settings,npc_initiatives:npcInitiatives,time_advance:timeAdvance,background_time_review:background,civilization_review:coordination,continuity_anchors,scene_memory_recall:sceneMemoryRecall(scenes,projection,{actors:[...focus],place:place||null,complete:opts.complete!==false}),world_chronicle:depth.chronicle(),player_life:[...focus].map(actor=>playerLifeTurnSummary(projection,actor,{scenes,clock:anchor?.literal,complete:opts.complete!==false})),focus:{actors:[...focus],place:place||null},candidates,scope,offset,total_candidates,candidate_counts,next_offset:offset+candidates.length<total_candidates?offset+candidates.length:null,omitted_candidates:total_candidates-candidates.length,
+  conflict_continuity:conflictContinuity(projection,scenes,directives,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),
   social_network_review:socialNetworkReview(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),
   generational_review:generationalReview(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],clock:clock?.literal,target:anchor?.literal,complete:opts.complete!==false}),
   relationship_context,relationship_context_omitted,life_context,actor_context,actor_context_omitted:omittedActors.size,
