@@ -93,4 +93,43 @@ export function familyGoalView(projection={},actor,clock=null){
  });
  return {children:page(children),goals:page(goals),policy:'Age is derived from recorded birth day and fictional date only. Milestones and goals require recorded events; no automatic development, consent or relationship change.'};
 }
-export const FAMILY_GOAL_GUIDANCE='СЕМЬЯ И СОВМЕСТНЫЕ ЦЕЛИ: player_life_version=1,record_id,key=player-life:<life_kind>:<ID>,evidence. child_birth: actor=ребёнок,parent,born_on (дата сцены),family_event_id (completed birth, в той же сцене, оба участника),status=recorded. Нужны bond parenthood parent→child и character state_patch.birth_date той же даты в этой сцене. Не придумывай рождение или согласие персонажей. child_milestone: actor=родитель,child_id,family_event_id (completed в той же сцене),occurred_on=дата сцены,title,category=care/education/birthday/development/other,description,status=recorded; категория соответствует family_event care/education/birthday/other/other, оба участника. Возраст только от даты рождения и игрового времени, не повышает автоматически навыки или самостоятельность. shared_goal: actor=организатор,title,description,due_at,steps:[{id,title}] (1–12),status=proposed/active/completed/cancelled; хотя бы один другой участник должен явно принять для active/completed; все шаги пройдены для completed, outcome при закрытии. shared_goal_member: actor=приглашённый,organizer,goal_id,status=invited/accepted/declined/left/removed,outcome после приглашения. shared_goal_step: actor=принявший участник/организатор,goal_id,step_id,completion_kind=activity/family_event,completion_id, status=completed,outcome; отдельное completed событие с участием исполнителя в этой сцене, не использовать повторно для шагов одной цели. Не выбирать за игрока; совместная цель не означает общие деньги или автоматический успех.';
+/** Narrator-only multigenerational review from explicit parenthood records.
+ * Calendar age and estate status are observations, not life-stage transitions.
+ * No inferred kinship from surnames, marriage, shared household or inheritance. */
+export function generationalReview(projection={},scenes=[],{actors=[],clock=null,target=null,complete=true,limit=12}={}){
+ const policy='Recorded lineage and lifecycle review only; not character knowledge. No inferred biological kinship, death, maturity, guardianship, inheritance or player succession.';
+ if(!complete)return {status:'incomplete_history',families:[],total:0,omitted:0,policy};
+ const ancestry=new Set(scenes.map(s=>s.id)),rows=(projection.worldFacts||[]).filter(r=>ancestry.has(r.source?.scene_id)),people=new Map((projection.people||[]).map(p=>[p.name,p]));
+ const focus=[...new Set(actors.filter(a=>typeof a==='string'&&a.trim()))];
+ const parentMap=new Map(),childMap=new Map(),births=new Map(),milestones=new Map(),transitions=new Map();
+ const push=(map,key,value)=>{const a=map.get(key)||[];a.push(value);map.set(key,a);};
+ for(const r of rows){
+  if(r.dynamics_version===1&&r.dynamics_kind==='bond'&&r.bond_type==='parenthood'&&r.actor!==r.counterparty&&['active','strained','estranged','ended'].includes(r.status)){
+   push(parentMap,r.counterparty,r);push(childMap,r.actor,r);
+  }
+  if(r.player_life_version===1&&r.life_kind==='child_birth'&&r.status==='recorded')push(births,r.actor,r);
+  if(r.player_life_version===1&&r.life_kind==='child_milestone'&&r.status==='recorded')push(milestones,r.child_id,r);
+  if(r.dynamics_version===1&&r.dynamics_kind==='life_transition')push(transitions,r.actor,r);
+ }
+ const uniqueLinks=(links,field)=>[...new Set(links.map(r=>r[field]).filter(Boolean))];
+ const brief=r=>({id:r.record_id,status:r.status,source:r.source});
+ const page=xs=>({records:xs.slice(0,8),total:xs.length,omitted:Math.max(0,xs.length-8)});
+ const names=focus.length?focus:[...new Set([...parentMap.keys(),...childMap.keys(),...births.keys()])].sort();
+ const families=[];
+ for(const actor of names){
+  const ps=parentMap.get(actor)||[],cs=childMap.get(actor)||[],bs=births.get(actor)||[];
+  const p=people.get(actor),birthField=p?.state_fields?.find(f=>f.field==='birth_date'&&ancestry.has(f.source?.scene_id));
+  const dates=[...new Set([...bs.map(b=>b.born_on),birthField?.value].filter(v=>day(v)))];
+  const born=dates.length===1?dates[0]:null;
+  const age=fictionalAge(born,clock),targetAge=fictionalAge(born,target);
+  const grandparents=uniqueLinks(ps,'actor').flatMap(a=>(parentMap.get(a)||[]).filter(r=>r.actor!==actor&&r.actor!==a).map(r=>({name:r.actor,via:a,source:r.source,certainty:'two_recorded_parenthood_links',first_link_sources:ps.filter(x=>x.actor===a).map(x=>x.source)})));
+  const estates=rows.filter(r=>r.wealth_version===1&&r.wealth_kind==='estate_case'&&r.decedent===actor).map(r=>({...brief(r),executor:r.actor}));
+  families.push({actor,birth_date:born,birth_date_conflict:dates.length>1,birth_sources:[...bs.map(r=>r.source),...(birthField?[birthField.source]:[])].slice(0,8),age_years:age,target_age_years:targetAge,calendar_birthdays_crossed:age!==null&&targetAge!==null&&targetAge>=age?targetAge-age:null,
+   parents:page(ps.map(r=>({...brief(r),name:r.actor}))),children:page(cs.map(r=>({...brief(r),name:r.counterparty}))),grandparent_paths:page(grandparents),
+   milestones:page(bs.flatMap(b=>milestones.get(b.record_id)||[]).map(r=>({...brief(r),title:r.title,occurred_on:r.occurred_on,category:r.category}))),
+   life_transitions:page((transitions.get(actor)||[]).map(r=>({...brief(r),title:r.title,kind:r.transition_kind}))),estate_cases:page(estates)});
+ }
+ const cap=Math.max(1,Math.min(24,Math.floor(Number(limit)||12)));
+ return {status:'review_only',families:families.slice(0,cap),total:families.length,omitted:Math.max(0,families.length-cap),policy};
+}
+export const FAMILY_GOAL_GUIDANCE='СЕМЬЯ И СОВМЕСТНЫЕ ЦЕЛИ: player_life_version=1,record_id,key=player-life:<life_kind>:<ID>,evidence. child_birth: actor=ребёнок,parent,born_on (дата сцены),family_event_id (completed birth, в той же сцене, оба участника),status=recorded. Нужны bond parenthood parent→child и character state_patch.birth_date той же даты в этой сцене. Не придумывай рождение или согласие персонажей. child_milestone: actor=родитель,child_id,family_event_id (completed в той же сцене),occurred_on=дата сцены,title,category=care/education/birthday/development/other,description,status=recorded; категория соответствует family_event care/education/birthday/other/other, оба участника. Возраст только от даты рождения и игрового времени, не повышает автоматически навыки или самостоятельность. generational_review в next_turn связывает подтверждённые родительские связи, возраст, этапы жизни и наследственные дела только для режиссёрской проверки; не выводи биологическое родство, смерть или право наследования автоматически. shared_goal: actor=организатор,title,description,due_at,steps:[{id,title}] (1–12),status=proposed/active/completed/cancelled; хотя бы один другой участник должен явно принять для active/completed; все шаги пройдены для completed, outcome при закрытии. shared_goal_member: actor=приглашённый,organizer,goal_id,status=invited/accepted/declined/left/removed,outcome после приглашения. shared_goal_step: actor=принявший участник/организатор,goal_id,step_id,completion_kind=activity/family_event,completion_id, status=completed,outcome; отдельное completed событие с участием исполнителя в этой сцене, не использовать повторно для шагов одной цели. Не выбирать за игрока; совместная цель не означает общие деньги или автоматический успех.';

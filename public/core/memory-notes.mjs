@@ -18,18 +18,24 @@ export const MEMORY_NOTE_POLICY='Narrator-derived historical notes are interpret
 /** Historical hints are not a projection. Fairly select by exact queried holder, deduplicate,
  * preserve the source scene and never silently mark a failed request as empty. */
 export function focusedMemoryNotes(groups,{maxChars=7000,maxNotes=12}={}){
- const selected=[],seen=new Set(),available=groups.filter(x=>x.status==='available');
+ const selected=[],available=groups.filter(x=>x.status==='available');
  const result={canonical:false,status:groups.length===0?'not_requested':available.length===groups.length?'available':available.length?'partial':'unavailable',notes:selected,omitted:0,
   actors:groups.map(x=>({actor:x.actor,status:x.status,returned:Array.isArray(x.rows)?x.rows.length:0,more_may_exist:!!x.more})),policy:MEMORY_NOTE_POLICY};
- const keys=new Set();
- for(const group of available)for(const row of group.rows||[])if(row?.scene_id&&row?.note_key&&row.note)keys.add(JSON.stringify([historicalEvidenceKey(row),normalized(row.note.summary)]));
- result.omitted=keys.size;
- for(let i=0;i<40;i++)for(const group of available){
-  const r=group.rows[i];if(!r?.scene_id||!r.note_key||!r.note)continue;
-  const id=JSON.stringify([historicalEvidenceKey(r),normalized(r.note.summary)]);if(seen.has(id))continue;seen.add(id);
-  if(selected.length>=maxNotes)continue;
+ const ordered=[],rowIds=new Set();
+ // Preserve round-robin actor fairness before grouping repeated evidence.
+ const depth=Math.max(0,...available.map(g=>Array.isArray(g.rows)?g.rows.length:0));
+ for(let i=0;i<depth;i++)for(const group of available){
+  const r=group.rows?.[i];if(!r?.scene_id||!r.note_key||!r.note)continue;
+  const id=JSON.stringify([r.scene_id,r.note_key]);if(rowIds.has(id))continue;rowIds.add(id);ordered.push(r);
+ }
+ const grouped=groupHistoricalEvidence(ordered);
+ result.matching_note_count=ordered.length;
+ result.grouped_duplicate_count=ordered.length-grouped.length;
+ result.omitted=grouped.length;
+ for(const {row:r,variants} of grouped){
+  if(selected.length>=maxNotes)break;
   const n=r.note;
-  selected.push({scene_id:r.scene_id,note_key:r.note_key,kind:n.kind,actors:n.actors,summary:String(n.summary||'').slice(0,360),quote:String(n.quote||'').slice(0,400),quote_truncated:String(n.quote||'').length>400});
+  selected.push({scene_id:r.scene_id,note_key:r.note_key,kind:n.kind,actors:n.actors,summary:String(n.summary||'').slice(0,360),quote:String(n.quote||'').slice(0,400),quote_truncated:String(n.quote||'').length>400,alternative_summaries:variants.filter(v=>v.note_key!==r.note_key).slice(0,3).map(v=>({note_key:v.note_key,summary:v.summary.slice(0,360)})),alternative_count:Math.max(0,variants.length-1)});
   result.omitted--;
   if(JSON.stringify(result).length>maxChars){selected.pop();result.omitted++;}
  }
