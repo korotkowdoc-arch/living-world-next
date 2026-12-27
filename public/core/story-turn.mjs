@@ -11,7 +11,7 @@ import {communityIndex} from './community-life.mjs';
 import {civicIndex,justiceEnforcementReview} from './civic-life.mjs';
 import {operationalIndex} from './operational-life.mjs';
 import {civilizationReview,orderTurnCandidates,continuityAnchors} from './civilization-review.mjs';
-import {wealthIndex} from './wealth-world.mjs';
+import {successionContinuity,wealthIndex} from './wealth-world.mjs';
 import {documentIndex} from './documents-world.mjs';
 import {magicIndex} from './magic-world.mjs';
 import {advancedIndex} from './advanced-world.mjs';
@@ -441,6 +441,7 @@ export function prepareStoryTurn(scenes=[],projection={},directives=[],opts={}){
   social_network_review:socialNetworkReview(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),
   justice_enforcement:justiceEnforcementReview(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),
   health_continuity:healthContinuity(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),
+  succession_continuity:successionContinuity(scenes,projection,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],complete:opts.complete!==false}),
   generational_review:generationalReview(projection,scenes,{actors:[...new Set([...focus,...protectedActors,...selectedActors])],clock:clock?.literal,target:anchor?.literal,complete:opts.complete!==false}),
   relationship_context,relationship_context_omitted,life_context,actor_context,actor_context_omitted:omittedActors.size,
   drivers:storyDrivers(projection,directives,{max:8,actors:[...focus]}),warnings,
