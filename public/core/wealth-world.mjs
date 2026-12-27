@@ -111,7 +111,7 @@ export function wealthIndex(scenes=[],projection={}, {complete=true}={}){
   for(const r of of('treasury_payment'))if(['proposed','approved'].includes(r.status))add('treasury_review',r,r.actor,{treasury_id:r.treasury_id,payment_id:r.record_id});
   return out;
  }
- return {view,opportunities,warnings};
+ return {view,opportunities,warnings,directorEstateRecords:()=>[...records.values()].filter(r=>one(r.wealth_kind,['estate_case','beneficiary','bequest']))};
 }
 export const WEALTH_ACTIONS=Object.freeze({open_estate_case:'Открыть наследственное дело',review_estate_case:'Изучить наследственное дело',respond_inheritance:'Обсудить принятие наследства',settle_bequest:'Исполнить наследственное распоряжение',open_treasury:'Создать семейное казначейство',invite_treasury_member:'Пригласить участника казначейства',respond_treasury_invitation:'Ответить на приглашение',propose_treasury_payment:'Предложить взнос или расход',settle_treasury_payment:'Обсудить или исполнить платёж'});
 export const WEALTH_IDS=Object.freeze({review_estate_case:'case_id',respond_inheritance:'beneficiary_id',settle_bequest:'bequest_id',invite_treasury_member:'treasury_id',respond_treasury_invitation:'treasury_member_id',propose_treasury_payment:'treasury_id',settle_treasury_payment:'treasury_payment_id'});
@@ -127,3 +127,37 @@ export function validateWealthAction(input,overview){
  if(input.action==='respond_inheritance'&&(r.recipient!==a||r.status!=='named')||input.action==='settle_bequest'&&(r.actor!==a||r.status!=='proposed')||input.action==='invite_treasury_member'&&(r.actor!==a||r.status!=='active')||input.action==='respond_treasury_invitation'&&(r.member!==a||r.status!=='invited')||input.action==='propose_treasury_payment'&&r.status!=='active'||input.action==='settle_treasury_payment'&&(r.actor!==a||!['proposed','approved'].includes(r.status)))throw Error('Status or authority does not permit action');
 }
 export const WEALTH_GUIDANCE='НАСЛЕДСТВО И КАЗНАЧЕЙСТВО: отдельный type=world,wealth_version=1,wealth_kind,record_id,key=wealth:<kind>:<ID>,actor,evidence. estate_case: actor уполномоченный исполнитель,decedent,title,authority (основание, не выдумывать смерть),status opened/administering/disputed/settled/closed. beneficiary: actor исполнитель,case_id,recipient,basis,status named/accepted/declined/disputed. bequest: actor исполнитель,case_id,beneficiary_id,asset_kind cash/item/estate/investment,asset_ref уникальный идентификатор части наследства,title,amount/currency для cash,status proposed/distributed/cancelled/disputed. distributed event_ref — отдельное более раннее событие этой сцены: cash точный money transfer от наследодателя получателю; item custody transfer; estate player-life estate_sale settled amount=0; investment advanced lot_transfer inheritance. Не раздавай автоматически, закрывай дело только после завершения распределений. treasury: actor хозяин household,household_id,title,account=treasury:<record_id>,currency,status active/closed. treasury_member: actor хозяин,treasury_id,member,role manager/contributor,status invited/accepted/declined/withdrawn; нужен действующий участник хозяйства. treasury_payment: actor участник,treasury_id,counterparty,amount,currency,title,direction deposit/expense/withdrawal,status proposed/approved/settled/cancelled. Расход/вывод только менеджер, взнос со своего счёта; при settled transfer_event_id точного перевода в/из казначейства, никаких фиктивных денег. Зарезервированный префикс treasury: используется только в этих платежах и начальной сверке с нулём при создании счёта. Согласие и правовое основание должны быть в сцене. Не создавай счета, суммы или полномочия из предположения; реальные деньги и имущество — обычные события.';
+
+/** Director-only estate continuity, based on the same accepted replay as
+ * wealthIndex. Estate proceedings alone do not establish death or succession. */
+export function successionContinuity(scenes=[],projection={}, {actors=[],complete=true,limit=8}={}){
+ const policy='Recorded estate proceedings only. No inferred death, heirs, entitlement, authority transfer, asset distribution or change of player character. Review the underlying scenes; unfinished personal affairs remain independent.';
+ if(!complete)return {status:'incomplete_history',records:[],total:0,omitted:0,policy};
+ const focus=new Set(actors),idx=wealthIndex(scenes,projection,{complete});
+ const ancestry=new Set(scenes.map(s=>s.id)),rows=idx.directorEstateRecords(),cases=rows.filter(r=>r.wealth_kind==='estate_case');
+ const assets=new Map(),beneficiaries=new Map();
+ const push=(m,k,v)=>{if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
+ for(const r of rows){
+  if(r.wealth_kind==='bequest')push(assets,r.case_id,r);
+  if(r.wealth_kind==='beneficiary')push(beneficiaries,r.case_id,r);
+ }
+ const out=[];
+ for(const c of cases){
+  const bs=beneficiaries.get(c.record_id)||[],as=assets.get(c.record_id)||[];
+  if(focus.size&&!focus.has(c.actor)&&!focus.has(c.decedent)&&!bs.some(b=>focus.has(b.recipient)))continue;
+  const outstanding=as.filter(a=>!one(a.status,['distributed','cancelled']));
+  const pending=bs.filter(b=>one(b.status,['named','disputed']));
+  const affairs=(projection.worldFacts||[]).filter(r=>ancestry.has(r.source?.scene_id)&&r.actor===c.decedent&&(
+   r.dynamics_version===1&&((r.dynamics_kind==='enterprise'&&r.status==='operating')||(r.dynamics_kind==='employment'&&r.status==='active')||(r.dynamics_kind==='payment_schedule'&&r.status==='active'))||
+   r.player_life_version===1&&r.life_kind==='civic_office'&&r.status==='active'));
+  out.push({case_id:c.record_id,subject:c.decedent,executor:c.actor,authority:c.authority,status:c.status,source:c.source,
+   beneficiaries:page(bs.map(b=>({id:b.record_id,recipient:b.recipient,status:b.status,source:b.source})),0,8),
+   bequests:page(as.map(a=>({id:a.record_id,beneficiary_id:a.beneficiary_id,asset_kind:a.asset_kind,title:a.title,status:a.status,event_ref:a.status==='distributed'?a.event_ref:null,source:a.source})),0,8),
+   outstanding_bequest_count:outstanding.length,pending_beneficiary_count:pending.length,
+   separate_affairs:page(affairs.map(a=>({id:a.record_id,kind:a.dynamics_kind??a.life_kind,status:a.status,source:a.source})),0,8),
+   death_status:'not_established_by_estate_records',player_succession:'not_selected_by_estate_records'});
+ }
+ out.sort((a,b)=>Number(one(b.status,['opened','administering','disputed']))-Number(one(a.status,['opened','administering','disputed']))||a.case_id.localeCompare(b.case_id));
+ const cap=Math.max(1,Math.min(16,Math.floor(Number(limit)||8)));
+ return {status:'review_only',records:out.slice(0,cap),total:out.length,omitted:Math.max(0,out.length-cap),policy};
+}
