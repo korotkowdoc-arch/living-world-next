@@ -110,6 +110,34 @@ function resourceExposure(records,projection,to,scheduled){
   return {actor:g.actor,currency:g.currency,scheduled_review_amount:g.schedule,accepted_share_review_amount:g.shares,combined_review_amount:total,recorded_balance:balance,recorded_balance_source:balance!==null?b.source??null:null,possible_shortfall:Number.isSafeInteger(delta)?Math.max(0,delta):null,schedule_count:g.schedule_count,share_count:g.share_count,share_records:g.share_records,omitted_shares:g.share_count-g.share_records.length,certainty:'combined_review_not_debt_or_transfer'};
  }).sort((a,b)=>(b.possible_shortfall??-1)-(a.possible_shortfall??-1)||a.actor.localeCompare(b.actor)||a.currency.localeCompare(b.currency));
 }
+/** Aggregate recorded production input requirements by actual stock holder.
+ * Review only: no reservations, implied procurement, demand or future output. */
+function productionCapacity(records,projection,to){
+ const groups=new Map(),seen=new Set(),stock=new Map((projection.stock||[]).map(s=>[key(s.holder,s.product_id,s.unit),s]));
+ const enterprises=new Map(records.filter(r=>r.dynamics_version===1&&r.dynamics_kind==='enterprise').map(r=>[r.record_id,r]));
+ for(const r of records){
+  if(r.dynamics_version!==1||r.dynamics_kind!=='production_order'||!['planned','ongoing'].includes(r.status)||!r.source?.scene_id||!r.key||!r.actor||seen.has(r.key)||!Array.isArray(r.stock_lines))continue;
+  const due=parseStoryDate(r.due_at);if(due&&due.order>to.order)continue;
+  seen.add(r.key);
+  const enterprise=enterprises.get(r.enterprise_id);
+  for(const l of r.stock_lines){
+   if(!l||!l.product_id||!l.unit||!Number.isSafeInteger(l.quantity)||l.quantity>=0)continue;
+   const k=key(r.actor,l.product_id,l.unit);
+   if(!groups.has(k))groups.set(k,{holder:r.actor,product_id:l.product_id,unit:l.unit,required:0,order_count:0,orders:[],enterprise_review_count:0,undated_order_count:0});
+   const g=groups.get(k);
+   g.required=g.required===null||!Number.isSafeInteger(g.required-l.quantity)?null:g.required-l.quantity;
+   g.order_count++;
+   if(enterprise?.status!=='operating'||enterprise.actor!==r.actor)g.enterprise_review_count++;
+   if(!due)g.undated_order_count++;
+   if(g.orders.length<4)g.orders.push({key:r.key,enterprise_id:r.enterprise_id,title:clip(r.title),required:-l.quantity,due_at:due?.literal??null,enterprise_status:enterprise?.status??null,source:r.source});
+  }
+ }
+ return [...groups.values()].map(g=>{
+  const s=stock.get(key(g.holder,g.product_id,g.unit)),qty=s?.known===true&&Number.isSafeInteger(s.quantity)&&s.quantity>=0?s.quantity:null;
+  const delta=g.required!==null&&qty!==null?g.required-qty:null;
+  return {holder:g.holder,product_id:g.product_id,unit:g.unit,required_review_quantity:g.required,recorded_quantity:qty,stock_source:qty!==null?s.source??null:null,possible_shortfall:Number.isSafeInteger(delta)?Math.max(0,delta):null,order_count:g.order_count,undated_order_count:g.undated_order_count,enterprise_review_count:g.enterprise_review_count,orders:g.orders,omitted_orders:g.order_count-g.orders.length,certainty:'production_input_review_not_reservation'};
+ }).sort((a,b)=>(b.possible_shortfall??-1)-(a.possible_shortfall??-1)||a.holder.localeCompare(b.holder)||a.product_id.localeCompare(b.product_id)||a.unit.localeCompare(b.unit));
+}
 function reviewQueue(candidates,from,to){
  const rows=[],seen=new Set();
  for(const c of candidates){
@@ -133,8 +161,9 @@ export function civilizationReview(projection={},candidates=[],{clock,until,comp
   routine_review_truncated:Math.floor(to.order/1440)-Math.floor(from.order/1440)>31,
   scheduled_funds:page(scheduled,limit),
   resource_exposure:page(resourceExposure(records,projection,to,scheduled),limit),
+  production_capacity:page(productionCapacity(records,projection,to),limit),
   due_queue:page(reviewQueue(candidates,from,to),limit),
-  policy:'Narrator only. Review overlapping recorded appointments, recurring routines and aggregate scheduled payments and accepted unpaid household shares before selecting autonomous actions. A schedule is not attendance, debt, payment, or proof of knowledge; same-day deadlines are not midnight deadlines. Resolve by evidence and character choice, never by automatic completion. Recompute from the next saved head.'};
+  policy:'Narrator only. Review overlapping recorded appointments, recurring routines and aggregate scheduled payments and accepted unpaid household shares before selecting autonomous actions. A schedule is not attendance, debt, payment, or proof of knowledge; same-day deadlines are not midnight deadlines. Review production_capacity for combined input requirements including undated orders; do not infer demand, reserve materials or count future production as available stock. Resolve by evidence and character choice, never by automatic completion. Recompute from the next saved head.'};
 }
 
 /** Strict priority tiers, then fair rounds across categories. Previously the
