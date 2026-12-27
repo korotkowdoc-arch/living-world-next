@@ -24,6 +24,23 @@ function scheduleRows(records,from,to){
    out.push({actor,key:r.key,kind:r.life_kind,title:clip(r.title),place:clip(r.place),starts_at:a.literal,ends_at:b.literal,order:a.order,end:b.order,source:r.source});
   }
  }
+ // Include recurring routines in the same cross-system schedule sweep.
+ // Bound the review to the current segment; overnight windows start on their recorded weekday.
+ const DAY=1440,first=Math.floor(from.order/DAY)-1,last=Math.floor(to.order/DAY);
+ const routineHorizon=Math.min(last,first+32);
+ const literal=n=>new Date(n*60000).toISOString().slice(0,16).replace('T',' ');
+ const minute=s=>typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s)?Number(s.slice(0,2))*60+Number(s.slice(3)):null;
+ for(const r of records){
+  if(r.world_record_version!==1||r.record_kind!=='routine'||r.status!=='active'||!r.source?.scene_id||!r.actor||!Array.isArray(r.weekdays))continue;
+  const start=minute(r.start),end=minute(r.end);if(start===null||end===null||start===end)continue;
+  for(let d=first;d<=routineHorizon;d++){
+   if(!r.weekdays.includes(new Date(d*86400000).getUTCDay()||7))continue;
+   const a=d*DAY+start,b=d*DAY+end+(end<start?DAY:0);
+   if(b<=from.order||a>to.order)continue;
+   const id=key(r.actor,r.key,a);if(seen.has(id))continue;seen.add(id);
+   out.push({actor:r.actor,key:r.key+':'+literal(a),kind:'routine',title:clip(r.activity),place:clip(r.place),starts_at:literal(a),ends_at:literal(b),order:a,end:b,source:r.source});
+  }
+ }
  for(const e of communityWindows({worldFacts:records})){
   const a=exact(e.starts_at),b=exact(e.ends_at);if(!a||!b||b.order<=a.order||b.order<=from.order||a.order>to.order)continue;
   out.push({actor:e.window_actor,key:e.window_id,kind:'community_event',title:clip(e.title),place:clip(e.place),starts_at:a.literal,ends_at:b.literal,order:a.order,end:b.order,source:e.window_source});
@@ -92,9 +109,10 @@ export function civilizationReview(projection={},candidates=[],{clock,until,comp
  const records=projection.worldFacts||[];
  return {status:'review_only',from:from.literal,until:to.literal,
   schedule_conflicts:page(conflicts(scheduleRows(records,from,to)),limit),
+  routine_review_truncated:Math.floor(to.order/1440)-Math.floor(from.order/1440)>31,
   scheduled_funds:page(scheduledFunds(records,projection,to),limit),
   due_queue:page(reviewQueue(candidates,from,to),limit),
-  policy:'Narrator only. Review overlapping recorded appointments and aggregate scheduled payments before selecting autonomous actions. A schedule is not attendance, debt, payment, or proof of knowledge; same-day deadlines are not midnight deadlines. Resolve by evidence and character choice, never by automatic completion. Recompute from the next saved head.'};
+  policy:'Narrator only. Review overlapping recorded appointments, recurring routines and aggregate scheduled payments before selecting autonomous actions. A schedule is not attendance, debt, payment, or proof of knowledge; same-day deadlines are not midnight deadlines. Resolve by evidence and character choice, never by automatic completion. Recompute from the next saved head.'};
 }
 
 /** Strict priority tiers, then fair rounds across categories. Previously the
