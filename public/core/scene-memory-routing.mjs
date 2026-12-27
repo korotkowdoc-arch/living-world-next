@@ -217,7 +217,7 @@ export function sceneMemoryRecall(scenes=[],projection={}, {actors:focus=[],plac
   const {rank,scene_index,event_index,...note}=row;
   notes.push(note);if(JSON.stringify(notes).length>maxChars)notes.pop();
  }
- return {canonical:false,memory_complete:complete,total_matching:total,notes,omitted:Math.max(0,total-notes.length),legacy_source_hints:legacySourceRecall(scenes,projection,{actors:focus,place,queries,complete}),policy:'Interpretive scene memory only. Read original source and verify speaker/context. Never grant knowledge, change ledger or treat an intention or claim as a performed action.'};
+ return {canonical:false,memory_complete:complete,total_matching:total,notes,omitted:Math.max(0,total-notes.length),legacy_source_hints:legacySourceRecall(scenes,projection,{actors:focus,place,queries,complete}),historical_source_recovery:historicalSourceRecovery(scenes,projection,{actors:focus,place,queries,complete}),policy:'Interpretive scene memory only. Read original source and verify speaker/context. Never grant knowledge, change ledger or treat an intention or claim as a performed action.'};
 }
 export function memoryCoverageSummary(scenes=[],{complete=true}={}){
  const counts={scenes:scenes.length,with_events:0,without_events:0,with_supplemental_memory:0,without_supplemental_memory:0,supplemental_records:0,legacy_generic_records:0,recoverable_legacy_knowledge_records:0},domains=Object.create(null);
@@ -229,3 +229,38 @@ export function memoryCoverageSummary(scenes=[],{complete=true}={}){
  return {complete,counts,domains,policy:'Counts are structural coverage indicators, not a semantic completeness score. Review original scenes for missing important details.'};
 }
 export const SCENE_MEMORY_GUIDANCE='СОХРАНЕНИЕ И ИЗВЛЕЧЕНИЕ: после написания реальной сцены перечитай ВЕСЬ текст от начала до конца, а не только последние реплики. Сначала выдели реальные изменения: состояние и внешность, местонахождение, знакомства и отношения, знания каждого участника, деньги и предметы, обязательства/сроки, учёба и навыки, работа и бизнес, жильё, магия и здоровье, общество/спорт, письма и документы, планы и последствия. Для каждого используй соответствующую существующую версионированную запись, стабильные ID и дословное evidence. Сравни изменения с текущими реестрами: существующий объект обновляй по его ID, новый создавай только если он действительно новый. Сначала обнови затронутые активные задания, затем проверь связанные состояния: финансы, предметы, здоровье, знания, встречи, работа и учёба. Не заменяй запись прогресса общим пересказом. Для знания обязательно type=knowledge (НЕ world), knowledge_version=1, actor, topic_id, fact, channel, status; отдельная запись на каждого обладателя. Сохраняй отдельные связанные операции в причинном порядке (перевод, владение, принятие, результат); не дублируй деньги или предметы. Значимые детали, для которых нет подходящей записи состояния, можно атомарно сохранить внутри events как type=world, scene_memory_version=1, id, memory_kind=observed/claim/intention/belief/description/uncertain, domain из character/relationships/knowledge/finance/inventory/property/education/work/magic/medicine/community/civic/documents/travel/calendar/goals/world/experiences, actors (до 8), actor обязательно для claim/intention/belief и входит в actors, summary (до 600), evidence (точная цитата до 1200), опционально place/topics. НЕ добавляй key или другой version. Это подсказка рассказчику с источником, НЕ состояние, НЕ знание героя и НЕ замена канонического события. Не делай двойную запись одного факта без причины. Не заменяй формальную запись смены, договора, навыка, знакомства или задачи заметкой, если уже есть все обязательные подтверждённые поля. Не выдумывай отсутствующее время, договор или результат. Запись встречи: interaction_version=1, actors, interaction_kind, description, evidence; она попадает в контакты даже без отношения. Явная долгосрочная цель — character.state_patch.personal_goal/career_goal/family_goal; конкретная открытая задача — type=plan с постоянным plan_id и action=start, выполненное действие не записывай как новую задачу. Для состоявшейся работы проверяй work_shift/wage и связь с фактической оплатой, не добавляй повторную money операцию. Перед сохранением используй review_scene_draft для всех игровых сцен; проверь routing, state_delta, identity_review, causal_review, individual_review, personality_review, task_review.possible_missing_updates и review_cues, сверяй незавершённые планы по active_tasks из следующего хода, не превращая слова в факты. Первый answered и последний pending остаются на своих местах. После save_scene проверь receipt/routing, не сохраняй повторно. При следующем ходе используй scene_memory_recall, включая legacy_source_hints, и focused context. Старые универсальные записи — только подсказки к первоисточнику; не считать их автоматически перенесёнными в реестр. Старые сцены с пропусками — read-only review, исторические подсказки отдельно через save_memory_notes, без ретроактивных событий. Никаких внешних платных API; смысловое извлечение выполняет сама модель рассказчика.';
+
+/** Literal source recovery, including scenes without structured events.
+ * Exact excerpts are retrieval hints, not semantic extraction or canon changes. */
+export function historicalSourceRecovery(scenes=[],projection={}, {actors=[],queries=[],place=null,complete=true,limit=8,maxChars=5000}={}){
+ const policy='Literal source matches only. Verify the full scene and speaker; a name mention does not establish presence, knowledge, action or identity. No retrospective canonical writes.';
+ const terms=[...new Set([...queries,...actors,place].filter(v=>typeof v==='string'&&v.trim().length>=3).map(v=>v.trim().toLocaleLowerCase('ru')))].slice(0,16);
+ const rejected=new Set((projection.validation_warnings||[]).filter(w=>!w.event_id).map(w=>w.scene_id));
+ const rows=[],seen=new Set();let scanned=0,unavailable=0;
+ for(const [index,s] of scenes.entries()){
+  if(!s?.id||seen.has(s.id)||rejected.has(s.id))continue;
+  seen.add(s.id);
+  if(typeof s.body!=='string'||!s.body.trim()){unavailable++;continue;}
+  scanned++;
+  // Search original text with case-insensitive regex; retain original offsets
+  // even when Unicode case conversion would change the string length.
+  const hits=[];
+  for(const term of terms){
+   const escaped=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+   const m=new RegExp(escaped,'iu').exec(s.body);
+   if(m)hits.push({term,start:m.index,end:m.index+m[0].length});
+  }
+  if(!hits.length)continue;
+  const first=hits.slice().sort((a,b)=>a.start-b.start)[0];
+  const start=Math.max(0,first.start-120),end=Math.min(s.body.length,first.end+200);
+  const events=Array.isArray(s.events)?s.events:null;
+  rows.push({index,score:hits.length,scene_id:s.id,world_time:s.world_time??null,matched_terms:hits.map(h=>h.term),excerpt:s.body.slice(start,end),start,end,event_count:events?.length??null,kind:'literal_scene_source_hint'});
+ }
+ rows.sort((a,b)=>b.score-a.score||b.index-a.index);
+ const cap=Math.max(1,Math.min(20,Math.floor(Number(limit)||8))),records=[];
+ for(const {index,score,...row} of rows){
+  if(records.length>=cap)break;
+  records.push(row);if(JSON.stringify(records).length>maxChars)records.pop();
+ }
+ return {canonical:false,status:complete&&unavailable===0&&rejected.size===0?'scanned':'partial',scanned_scenes:scanned,unavailable_bodies:unavailable,excluded_scene_count:rejected.size,total_matching:rows.length,records,omitted:rows.length-records.length,policy};
+}
