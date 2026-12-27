@@ -65,7 +65,51 @@ export function individualMemory(projection={},scenes=[],{actors=[],queries=[],c
   if(rows.length<2||new Set(rows.map(r=>JSON.stringify([state(r),norm(r.fact)]))).size<2)continue;
   differences.push({topic_id:topic,holders:rows.map(r=>({actor:r.actor,status:state(r),source:src(r)})),kind:'different_recorded_perspectives_not_proof_of_contradiction'});
  }
- return {history_complete:complete,actors:records,director_only_topic_differences:bounded(differences,8,2000),policy:'Use each actor own knowledge/status and attitudes only. Incoming feelings, forgotten content, shared episodes and other holders are not accessible knowledge. Different wording is not proof of contradiction. Missing or omitted data is not evidence of ignorance; retrieve exact source if needed.'};
+ return {history_complete:complete,actors:records,director_only_topic_differences:bounded(differences,8,2000),information_provenance:informationProvenance(projection,scenes,{actors:names,complete,limit:8,maxChars:Math.min(5000,Math.floor(maxChars*.25))}),policy:'Use each actor own knowledge/status and attitudes only. Incoming feelings, forgotten content, shared episodes and other holders are not accessible knowledge. Different wording is not proof of contradiction. Missing or omitted data is not evidence of ignorance; retrieve exact source if needed.'};
+}
+/** Director-only provenance review of current holder records and historical
+ * informant versions at the recorded communication. Never transfers knowledge. */
+export function informationProvenance(projection={},scenes=[],{actors=[],complete=true,limit=8,maxChars=5000}={}){
+ const policy='Recorded attribution is not proof of truth or successful transmission. Compare only the same explicit topic ID; different wording is not contradiction. No automatic knowledge, disclosure, belief change or rumor spread.';
+ if(!complete)return {status:'incomplete_history',records:[],total:0,omitted:0,policy};
+ const focus=new Set(actors.filter(a=>typeof a==='string'&&a)),positions=new Map(scenes.map((s,i)=>[s.id,i]));
+ const rejectedScenes=new Set(),rejectedEvents=new Set();
+ const identity=(scene,event)=>JSON.stringify([scene,event]);
+ for(const w of projection.validation_warnings||[]){if(w.event_id)rejectedEvents.add(identity(w.scene_id,w.event_id));else rejectedScenes.add(w.scene_id);}
+ const accepted=(s,e)=>positions.has(s)&&!rejectedScenes.has(s)&&!rejectedEvents.has(identity(s,e));
+ const versions=new Map(),eventPositions=new Map();
+ for(const [si,s] of scenes.entries()){
+  if(rejectedScenes.has(s.id))continue;
+  for(const [ei,raw] of (s.events||[]).entries()){
+   if(!raw?.id||!accepted(s.id,raw.id))continue;
+   eventPositions.set(identity(s.id,raw.id),ei);
+   const e=normalizeLegacyKnowledge(raw);
+   if(e.type!=='knowledge'||e.knowledge_version!==1)continue;
+   const k=knowledgeKey(e),v={event:e,si,ei,source:{scene_id:s.id,event_id:e.id,world_time:s.world_time??null}};
+   if(!versions.has(k))versions.set(k,[]);versions.get(k).push(v);
+  }
+ }
+ const current=(projection.knowledge||[]).filter(r=>r.knowledge_version===1&&accepted(r.source?.scene_id,r.source?.event_id));
+ const topics=new Map();for(const r of current){if(!topics.has(r.topic_id))topics.set(r.topic_id,[]);topics.get(r.topic_id).push(r);}
+ const out=[];
+ for(const [topic,holders] of topics){
+  if(focus.size&&!holders.some(r=>focus.has(r.actor)))continue;
+  if(holders.length<2&&!holders.some(r=>r.informant&&r.informant!==r.actor))continue;
+  const usable=holders.filter(r=>!unavailable.has(state(r)));
+  const wording=new Set(usable.map(r=>norm(r.fact)));
+  const rows=holders.slice().sort((a,b)=>Number(focus.has(b.actor))-Number(focus.has(a.actor))||a.actor.localeCompare(b.actor));
+  const links=[];
+  for(const r of rows){
+   if(!r.informant||r.informant===r.actor||unavailable.has(state(r)))continue;
+   const si=positions.get(r.source.scene_id),ei=eventPositions.get(identity(r.source.scene_id,r.source.event_id));
+   const earlier=ei===undefined?null:(versions.get(knowledgeKey({...r,actor:r.informant}))||[]).filter(v=>v.si<si||v.si===si&&v.ei<ei).at(-1);
+   const available=earlier&&!unavailable.has(state(earlier.event));
+   links.push({recipient:r.actor,informant:r.informant,recipient_source:r.source,informant_prior_source:earlier?.source??null,informant_prior_status:earlier?state(earlier.event):null,review:!earlier?'prior_informant_record_unverified':!available?'prior_informant_content_unavailable':norm(earlier.event.fact)===norm(r.fact)?'matching_recorded_wording':'different_recorded_wording'});
+  }
+  out.push({topic_id:topic,holder_count:holders.length,usable_wording_variants:wording.size,holders:rows.slice(0,8).map(r=>({actor:r.actor,status:state(r),channel:text(r.channel,120),informant:r.informant??null,source:r.source})),omitted_holders:Math.max(0,rows.length-8),attributions:links.slice(0,8),omitted_attributions:Math.max(0,links.length-8)});
+ }
+ out.sort((a,b)=>b.usable_wording_variants-a.usable_wording_variants||b.attributions.length-a.attributions.length||a.topic_id.localeCompare(b.topic_id));
+ return {status:'review_only',...bounded(out,Math.max(1,Math.min(16,Number(limit)||8)),maxChars),policy};
 }
 /** Flag potentially mistaken new topic IDs and changes in holder knowledge.
  * These are review cues, not automatic fixes or requirements to invent a witness. */
@@ -86,4 +130,4 @@ export function individualSaveReview(before={},events=[]){
  }
  return {changes:changes.slice(0,40),omitted_changes:Math.max(0,changes.length-40),warnings:warnings.slice(0,30),omitted_warnings:Math.max(0,warnings.length-30),policy:'Verify actual access, communication, belief and exact holder. Lack of speaker record does not prove inability to speak or lie; never grant knowledge to an informant or bystander automatically.'};
 }
-export const INDIVIDUAL_MEMORY_GUIDANCE='ИНДИВИДУАЛЬНАЯ ПАМЯТЬ: перед диалогом прочитай individual_memory по каждому участнику, а не объединяй сведения всех NPC. Используй собственные знания, убеждения, подозрения, ошибки, обещания, отношения и пережитые встречи конкретного героя. Forgotten/unknown не дают доступ к прежнему содержанию. Не путай чужое отношение к герою с его собственным. Различия взглядов — материал для естественного диалога, не доказательство чьей-либо правоты. Новое знание записывай только для конкретного получателя с реальным каналом, при известном источнике — informant. Изменение убеждения, исправление ошибки, забывание — тот же actor/topic_id, новый статус и дословное evidence. Не меняй другие записи по умолчанию. Перед сохранением проверь individual_review; неполная память требует поиска источника, а не выдумывания.';
+export const INDIVIDUAL_MEMORY_GUIDANCE='ИНДИВИДУАЛЬНАЯ ПАМЯТЬ: перед диалогом прочитай individual_memory по каждому участнику, а не объединяй сведения всех NPC. Используй собственные знания, убеждения, подозрения, ошибки, обещания, отношения и пережитые встречи конкретного героя. Forgotten/unknown не дают доступ к прежнему содержанию. Не путай чужое отношение к герою с его собственным. Различия взглядов — материал для естественного диалога, не доказательство чьей-либо правоты. information_provenance сопоставляет записанные версии темы и предшествующую запись информанта, только для рассказчика; отсутствие записи не доказывает ложь. Новое знание записывай только для конкретного получателя с реальным каналом, при известном источнике — informant. Изменение убеждения, исправление ошибки, забывание — тот же actor/topic_id, новый статус и дословное evidence. Не меняй другие записи по умолчанию. Перед сохранением проверь individual_review; неполная память требует поиска источника, а не выдумывания.';
