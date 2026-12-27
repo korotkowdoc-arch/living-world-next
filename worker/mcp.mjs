@@ -26,7 +26,7 @@ import {planTimeAdvance} from '../public/core/life-calendar.mjs';
  */
 import {buildNextContext,validateScene,replay,needsStatePreflight,validateStateAppend} from '../public/core/continuity.mjs';
 import {revisionStatePreflight} from '../public/core/revisions.mjs';
-import {recordedWorldAgenda} from '../public/core/world-time.mjs';
+import {recordedWorldAgenda,temporalAppendReview} from '../public/core/world-time.mjs';
 import {livingWorldView} from '../public/core/living-world.mjs';
 import {annotationPassages,memoryReviewPage} from '../public/core/annotation-passages.mjs';
 import {socialWorldView} from '../public/core/social-world.mjs';
@@ -659,10 +659,12 @@ async function callTool(name,args,env,token){
     const rules=await directives(env,token,world.id);
     const validation=validateScene({body:args.body,events:args.events||[],directives:rules,worldTime:args.world_time??null});
     if(!validation.ok)throw Error(validation.errors.join(' '));
+    const active=await branch(env,token,world);
+    if(active.head_scene_id!==args.expected_head)throw Error('Head changed: refresh story before committing');
+    const memory=await readStructuredMemory(env,token,world,active.head_scene_id);
+    const temporal=temporalAppendReview(memory.scenes,args.world_time??null,{complete:memory.complete});
+    if(!temporal.ok)throw Error(temporal.errors.join(' '));
     if(needsStatePreflight(args.events||[])){
-     const active=await branch(env,token,world);
-     if(active.head_scene_id!==args.expected_head)throw Error('Head changed: refresh story before committing');
-     const memory=await readStructuredMemory(env,token,world,active.head_scene_id);
      if(!memory.complete)throw Error('State preflight requires complete structured history; retrieve and verify sources before saving.');
      const checked=validateStateAppend(memory.scenes,args.events,args.body,{checkpoint:memory.checkpoint,worldTime:args.world_time??null,includeProjection:true});
      if(!checked.ok)throw Error(checked.errors.join(' '));
