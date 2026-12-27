@@ -190,3 +190,38 @@ export function validateCivicAction(input,overview){
  if(input.action==='civic_cast_ballot'&&!one(input.civic_vote,['yes','no','abstain']))throw Error('Choose yes, no or abstain explicitly');
  if(input.action!=='civic_cast_ballot'&&input.civic_vote!=null)throw Error('Vote is only valid for a ballot action');
 }
+
+/** Director-only post-decision follow-up. Neither a decision nor a notice
+ * proves that a sanction was imposed or executed. */
+export function justiceEnforcementReview(projection={},scenes=[],{actors=[],complete=true,limit=8}={}){
+ const policy='Recorded procedural follow-up only. A resolved case is not necessarily a conviction; a decision or notice is not enforcement. Missing records are not proof of non-delivery. No inferred sanctions, detention, appeal, guilt or release.';
+ if(!complete)return {status:'incomplete_history',records:[],total:0,omitted:0,policy};
+ const ancestry=new Set(scenes.map(s=>s.id)),focus=new Set(actors);
+ const rows=(projection.worldFacts||[]).filter(r=>ancestry.has(r.source?.scene_id));
+ const all=new Map(rows.map(r=>[r.key,r]));
+ const civic=rows.filter(r=>r.player_life_version===1);
+ const decisions=new Map(),notices=new Map();
+ const push=(m,k,v)=>{if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
+ for(const r of civic){
+  if(r.life_kind==='civic_decision'&&r.status==='issued')push(decisions,r.case_id,r);
+  if(r.life_kind==='civic_notice'&&r.target_kind==='case'&&r.notice_kind==='decision'&&r.status==='delivered'&&r.role==='party')push(notices,r.target_id,r);
+ }
+ const out=[];
+ for(const c of civic){
+  if(c.life_kind!=='civic_case'||!Array.isArray(c.parties))continue;
+  const ds=decisions.get(c.record_id)||[];
+  if(!ds.length&&!one(c.status,['closed','dismissed']))continue;
+  if(focus.size&&!focus.has(c.actor)&&!c.parties.some(a=>focus.has(a))&&!ds.some(d=>focus.has(d.actor)))continue;
+  const d=ds.length===1?ds[0]:null;
+  const closed=one(c.status,['closed','dismissed']);
+  const delivered=(notices.get(c.record_id)||[]).filter(n=>c.parties.includes(n.actor));
+  const notified=new Set(delivered.map(n=>n.actor));
+  const missing=c.parties.filter(a=>!notified.has(a));
+  const stage=!d?'decision_record_requires_review':!closed?'issued_requires_closure':(c.status==='closed'&&d.disposition!=='resolved'||c.status==='dismissed'&&d.disposition!=='dismissed')?'closure_disposition_requires_review':missing.length?'closed_notice_review':'recorded_closure_and_notices';
+  out.push({case_id:c.record_id,case_kind:c.case_kind,title:c.title,case_status:c.status,stage,handler:c.actor,handler_currently_authorized:office(all,c.institution_id,c.actor,['magistrate','investigator']),decision:d?{id:d.record_id,actor:d.actor,disposition:d.disposition,outcome:d.outcome,source:d.source}:null,decision_record_count:ds.length,parties_without_recorded_decision_notice:closed?missing:[],decision_notices:delivered.slice(0,12).map(n=>({id:n.record_id,actor:n.actor,sender:n.sender,source:n.source})),omitted_notices:Math.max(0,delivered.length-12),enforcement_status:'not_established_by_procedural_records',source:c.source});
+ }
+ const priority={decision_record_requires_review:0,closure_disposition_requires_review:0,issued_requires_closure:1,closed_notice_review:2,recorded_closure_and_notices:3};
+ out.sort((a,b)=>priority[a.stage]-priority[b.stage]||String(a.case_id).localeCompare(String(b.case_id)));
+ const cap=Math.max(1,Math.min(16,Math.floor(Number(limit)||8)));
+ return {status:'review_only',records:out.slice(0,cap),total:out.length,omitted:Math.max(0,out.length-cap),policy};
+}
