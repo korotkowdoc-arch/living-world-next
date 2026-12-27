@@ -1,3 +1,4 @@
+import {literaryReview} from './literary-review.mjs';
 import {personalitySaveReview} from './personality-evolution.mjs';
 import {individualSaveReview} from './individual-memory.mjs';
 import {causalSaveReview} from './causal-memory.mjs';
@@ -7,10 +8,38 @@ import {sceneSaveAudit,isSceneMemory} from './scene-memory-routing.mjs';
 import {replay,replayWithCheckpoint,validateScene,needsStatePreflight,validateProjectedAppend} from './continuity.mjs';
 import {draftEvidenceCoverage} from './annotation-passages.mjs';
 import {parseStoryDate} from './world-time.mjs';
+/** Advisory text diagnostics: never infer an event or reject a scene from a phrase. */
+export function narrativeDraftReview(body,scenes=[]){
+ const text=typeof body==='string'?body:'';
+ const lines=text.split(/\r?\n/);
+ const normalize=s=>s.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+ const findings=[];
+ const add=(code,excerpt,extra={})=>{if(findings.length<20)findings.push({code,excerpt:excerpt.slice(0,240),...extra});};
+ let lastHeading=null;
+ for(let i=0;i<lines.length;i++){
+  const line=lines[i].trim();if(!line)continue;
+  if(/^#{1,6}\s+/.test(line)){
+   if(lastHeading&&normalize(line)===normalize(lastHeading.text))add('duplicate_heading',line,{line:i+1,previous_line:lastHeading.line});
+   lastHeading={text:line,line:i+1};
+  }else lastHeading=null;
+ }
+ const tail=text.trim().split(/\n+/).at(-1)?.trim()||'';
+ if(tail.length>=20&&tail.length<=500){
+  const key=normalize(tail);
+  for(const s of scenes.slice(-5)){
+   const old=typeof s.body==='string'?s.body.trim().split(/\n+/).at(-1)?.trim():'';
+   if(old&&normalize(old)===key)add('repeated_recent_ending',tail,{source_scene_id:s.id});
+  }
+ }
+ const review=literaryReview([{id:'__draft_preview__',body:text}],{maxSamples:8});
+ for(const row of review.repeated)add('repeated_literary_marker',row.kind,{count:row.count});
+ return {findings,marker_counts:review.counts,policy:'Advisory lexical signals only. Verify context; do not infer consent, psychology, canon or player decisions. Never auto-rewrite or reject from these findings.'};
+}
 export function reviewSceneDraft(memory,{body,events=[],directives=[],world_time=null}={}){
  const checked=validateScene({body,events,directives,worldTime:world_time});
  const result={ok:checked.ok,errors:[...checked.errors],warnings:[],changes:[],omitted_changes:0,saved:false,canonical:false};
  if(!checked.ok)return result;
+ result.narrative_review=narrativeDraftReview(body,memory?.scenes||[]);
  result.evidence_coverage=draftEvidenceCoverage(body,events);
  result.extraction_routing=sceneSaveAudit(body,events);
  if(!memory?.complete&&needsStatePreflight(events)){result.ok=false;result.errors.push('Для проверки переходов нужна полная память.');return result;}
