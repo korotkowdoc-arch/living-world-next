@@ -71,3 +71,23 @@ export function literalFocusHits(query,rows,{maxChars=320}={}){
  })),more_may_exist:(rows||[]).length>=8,
  policy:'Literal text hit, not a confirmed event. Read get_story_scene before interpreting.'};
 }
+
+/** Merge bounded server-side literal search results without downloading ancestry bodies.
+ * Only returned scene IDs in the pinned ancestry are usable; excerpts are not facts. */
+export function indexedHistoricalSources(batches,scenes,{complete=true,limit=8,maxChars=5000,pageSize=8}={}){
+ const positions=new Map(scenes.map((s,i)=>[s.id,i])),groups=new Map();
+ let failed=0,excluded=0,possiblyTruncated=0;
+ for(const {query,rows} of batches){
+  if(!Array.isArray(rows)){failed++;continue;}
+  if(rows.length>=pageSize)possiblyTruncated++;
+  for(const r of rows){
+   if(!positions.has(r.scene_id)||typeof r.snippet!=='string'){excluded++;continue;}
+   if(!groups.has(r.scene_id))groups.set(r.scene_id,{scene_id:r.scene_id,world_time:r.world_time??null,matched_terms:[],excerpt:r.snippet.slice(0,400),excerpt_truncated:r.snippet.length>400,kind:'indexed_literal_source_hint'});
+   const g=groups.get(r.scene_id);if(!g.matched_terms.includes(query))g.matched_terms.push(query);
+  }
+ }
+ const ranked=[...groups.values()].sort((a,b)=>b.matched_terms.length-a.matched_terms.length||positions.get(b.scene_id)-positions.get(a.scene_id));
+ const records=[];
+ for(const r of ranked){if(records.length>=limit)break;records.push(r);if(JSON.stringify(records).length>maxChars)records.pop();}
+ return {canonical:false,status:!batches.length?'not_requested':failed===batches.length?'unavailable':!complete||failed||excluded?'partial':'indexed_search',queries_requested:batches.length,queries_failed:failed,excluded_hits:excluded,possibly_truncated_queries:possiblyTruncated,total_matching:ranked.length,records,omitted:ranked.length-records.length,more_may_exist:possiblyTruncated>0||!complete||failed>0||excluded>0,policy:'Bounded server-side literal search in the pinned active ancestry. Counts are returned matches, not a full text scan. Snippets are retrieval hints; open get_story_scene to verify exact context. No automatic knowledge or canonical changes.'};
+}
