@@ -42,7 +42,7 @@ import {reviewSceneDraft} from '../public/core/scene-draft.mjs';
 import {validateMemoryNotes,MEMORY_NOTE_POLICY,focusedMemoryNotes,historicalNoteIndex} from '../public/core/memory-notes.mjs';
 import {economyView} from '../public/core/economy.mjs';
 import {characterStateView} from '../public/core/character-state.mjs';
-import {sceneFocusInput,focusedSceneContext,literalFocusHits} from '../public/core/scene-context.mjs';
+import {sceneFocusInput,focusedSceneContext,literalFocusHits,indexedHistoricalSources} from '../public/core/scene-context.mjs';
 import {promptForNarrator} from '../public/core/world.mjs';
 import {limitedNarratorMemory,boundedMcpScene} from '../public/core/narration-budget.mjs';
 import {actorMemoryEvidence,verifiedActorHistory} from '../public/core/actor-memory.mjs';
@@ -204,6 +204,14 @@ async function readStructuredMemory(env,token,world,head,{maxScenes=50000}={}) {
 }
 /** Optional historical hints. Failure is visible, does not break canonical reads.
  * All queries remain scoped to the pinned owner branch. Never turn notes into knowledge. */
+async function readIndexedHistoricalSources(env,token,world,history,terms){
+ const queries=[...new Set(terms.filter(v=>typeof v==='string'&&v.trim().length>=2).map(v=>v.trim().slice(0,140)))].slice(0,4);
+ const batches=await Promise.all(queries.map(async query=>{
+  try{return {query,rows:await rpc(env,token,'nw_search_history',{p_world_id:world.id,p_query:query,p_limit:8,p_offset:0})};}
+  catch{return {query,rows:null};}
+ }));
+ return indexedHistoricalSources(batches,history.scenes,{complete:history.complete});
+}
 async function readFocusedNotes(env,token,world,head,actors){
  if(head===null)return focusedMemoryNotes([]);
  const selected=[...new Set(actors)].slice(0,8);
@@ -387,14 +395,14 @@ async function callTool(name,args,env,token){
    const focusActors=ctx.next_turn.actor_context.map(x=>x.actor);
    const controlledActors=recordedPlayerActors(ctx.memory);
    const playerActor=ctx.player_choice?.pending?.actor??(controlledActors.length===1?controlledActors[0]:null);
-   const [historicalHints,historicalIndex]=await Promise.all([readFocusedNotes(env,token,world,active.head_scene_id,focusActors),readHistoricalIndex(env,token,world,active.head_scene_id,history,{actors:focusActors,menuActor:playerActor})]);
+   const [historicalHints,historicalIndex,sourceRecovery]=await Promise.all([readFocusedNotes(env,token,world,active.head_scene_id,focusActors),readHistoricalIndex(env,token,world,active.head_scene_id,history,{actors:focusActors,menuActor:playerActor}),readIndexedHistoricalSources(env,token,world,history,[...(args.actors||[]),args.place])]);
    const finalWorld=await ownerWorld(env,token,world.id),finalBranch=await branch(env,token,finalWorld);
    if(finalWorld.active_branch_id!==world.active_branch_id||finalBranch.head_scene_id!==active.head_scene_id||finalWorld.directive_version!==world.directive_version)throw Error('Story or rules changed while preparing world context; retry.');
    const compactMemory=limitedNarratorMemory(ctx.memory,{maxChars:18000,maxEntriesPerCategory:12,scenes:history.scenes});
    const menu=gameMenuContext({world,directives:rules,context:ctx});
    if(playerActor)menu.overview=playerMenuOverview(ctx.memory,playerActor,ctx.recorded_agenda?.anchor_is_latest_scene?ctx.recorded_agenda.latest_recorded_time:null,{scenes:history.scenes,complete:history.complete,reviewedHistory:historicalIndex.menu_reviews});
    if(menu.overview)menu.overview.visuals={...menu.overview.visuals,...await compactVisualContext(env,token,world)};
-   return {...ctx,magic_worldbuilding:magicalAuthorSeeds(world,history.scenes),game_menu:menu,next_turn:{...ctx.next_turn,world_id:world.id,branch_id:world.active_branch_id,expected_head:active.head_scene_id,expected_rules_version:world.directive_version,auto_save:finalWorld.auto_save,historical_hints:historicalHints,historical_index:historicalIndex},memory:compactMemory,memory_is_sample:true,memory_coverage:memoryCoverageSummary(history.scenes,{complete:history.complete}),
+   return {...ctx,magic_worldbuilding:magicalAuthorSeeds(world,history.scenes),game_menu:menu,next_turn:{...ctx.next_turn,world_id:world.id,branch_id:world.active_branch_id,expected_head:active.head_scene_id,expected_rules_version:world.directive_version,auto_save:finalWorld.auto_save,historical_hints:historicalHints,historical_index:historicalIndex,scene_memory_recall:{...ctx.next_turn.scene_memory_recall,historical_source_recovery:sourceRecovery}},memory:compactMemory,memory_is_sample:true,memory_coverage:memoryCoverageSummary(history.scenes,{complete:history.complete}),
     memory_retrieval_tools:['read_world_illustration_image','list_world_illustrations','get_visual_profile','get_world_illustration','get_document_authoring','get_world_document','get_game_menu','get_scene_context','get_character_state','get_actor_memory','get_actor_history','get_branch_history','search_story_memories','get_story_scene','get_world_agenda','get_world_economy','get_living_world','get_memory_review_queue','get_annotation_passages','get_social_world','get_character_knowledge','get_memory_notes','get_relationship_history','get_character_activities','get_world_consequences','get_character_growth','get_world_dynamics','prepare_story_turn','validate_player_choice'],
     narrator_workflow:narratorWorkflow,head_scene_id:active.head_scene_id,directive_version:world.directive_version,auto_save:finalWorld.auto_save,relationship_locks:extractLocks(rules),history_complete:history.complete,projection_cache:history.projection_cache,
     recent_scenes:lastScenes.slice().reverse().map(s=>boundedMcpScene(s)),
@@ -433,7 +441,7 @@ async function callTool(name,args,env,token){
     throw Error('Story changed while building focused scene context; retry.');
    return {world_id:world.id,active_branch_id:world.active_branch_id,head_scene_id:active.head_scene_id,
     ...focusedSceneContext(projection,focus,{complete:memory.complete,maxChars:18000,worldTime:memory.scenes.at(-1)?.world_time,scenes:memory.scenes}),
-    historical_hints:notes,historical_index:historicalIndex,scene_memory_recall:sceneMemoryRecall(memory.scenes,projection,{...focus,complete:memory.complete}),literal_hits:focus.queries.map((query,i)=>literalFocusHits(query,hits[i]))};
+    historical_hints:notes,historical_index:historicalIndex,scene_memory_recall:{...sceneMemoryRecall(memory.scenes,projection,{...focus,complete:memory.complete}),historical_source_recovery:indexedHistoricalSources(focus.queries.map((query,i)=>({query,rows:hits[i]})),memory.scenes,{complete:memory.complete})},literal_hits:focus.queries.map((query,i)=>literalFocusHits(query,hits[i]))};
   }
   case 'get_character_state':{
    const actor=String(args.actor??'').trim();
@@ -547,10 +555,10 @@ async function callTool(name,args,env,token){
     if(Object.hasOwn(args,'expected_rules_version')&&args.expected_rules_version!==world.directive_version)throw Error('Rules changed; restart candidate pagination.');
     const rules=await directives(env,token,world.id);
     const turn=prepareStoryTurn(memory.scenes,p,rules,{...options,branchId:world.active_branch_id});
-    const hints=await readFocusedNotes(env,token,world,active.head_scene_id,turn.actor_context.map(x=>x.actor));
+    const [hints,sourceRecovery]=await Promise.all([readFocusedNotes(env,token,world,active.head_scene_id,turn.actor_context.map(x=>x.actor)),readIndexedHistoricalSources(env,token,world,memory,[...(args.actors||[]),args.place])]);
     const latest=await ownerWorld(env,token,world.id),latestBranch=await branch(env,token,latest);
     if(latest.active_branch_id!==world.active_branch_id||latestBranch.head_scene_id!==active.head_scene_id||latest.directive_version!==world.directive_version)throw Error('Story or rules changed; retry.');
-    return {world_id:world.id,branch_id:world.active_branch_id,expected_head:active.head_scene_id,expected_rules_version:world.directive_version,auto_save:latest.auto_save,...turn,historical_hints:hints};
+    return {world_id:world.id,branch_id:world.active_branch_id,expected_head:active.head_scene_id,expected_rules_version:world.directive_version,auto_save:latest.auto_save,...turn,historical_hints:hints,scene_memory_recall:{...turn.scene_memory_recall,historical_source_recovery:sourceRecovery}};
    }
    if(name==='get_world_dynamics')return {world_id:world.id,head_scene_id:active.head_scene_id,...dynamicsView(p,options)};
    return {world_id:world.id,head_scene_id:active.head_scene_id,...(name==='get_social_world'?socialWorldView(p,options):name==='get_relationship_history'?relationshipHistory(memory.scenes,p,options):name==='get_character_activities'?activityView(p,options):name==='get_world_consequences'?{...consequenceView(p,options),causal_memory:causalMemory(p,memory.scenes,{actors:args.actor?[args.actor]:[],complete:memory.complete,limit:args.limit??16})}:name==='get_character_growth'?growthView(p,options):knowledgeView(p,options))};
