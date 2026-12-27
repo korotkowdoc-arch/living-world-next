@@ -129,6 +129,24 @@ export function civicIndex(projection={}, {complete=true}={}){
    ballots:page(ballots.filter(r=>r.actor===actor).map(r=>compact(r,['motion_id','vote','status']))),
    policy:'Only own recorded office, managed records, delivered notices and personal submissions or votes. Other cases, secret ballots and undelivered outcomes are not player knowledge.'};
  };
+ /** Director-only procedural review, scoped to a currently authorized handler.
+  * Submissions are allegations or material for review, not proven facts. */
+ const caseReview=(c,actor)=>{
+  if(!complete||!c||c.actor!==actor||!office(all,c.institution_id,actor,['magistrate','investigator']))return null;
+  const statements=submissions.filter(r=>r.case_id===c.record_id);
+  const delivered=notices.filter(r=>r.target_kind==='case'&&r.target_id===c.record_id);
+  const d=decision(all,c.record_id);
+  const stage=c.status==='closed'||c.status==='dismissed'?'closed':d?'decision_issued_requires_closure':c.status==='hearing'?'hearing_review':'investigation_review';
+  const noticeKind=c.status==='hearing'?'hearing':'opened';
+  const unnotified=one(c.status,['open','hearing'])?c.parties.filter(a=>!delivered.some(n=>n.actor===a&&n.role==='party'&&n.notice_kind===noticeKind)):[];
+  return {case_id:c.record_id,case_kind:c.case_kind,stage,status:c.status,source:c.source,
+   submissions:page(statements.map(r=>({...compact(r,['actor','submission_kind','title','description','status']),certainty:'submitted_not_proven'}))),
+   delivered_notices:page(delivered.map(r=>compact(r,['actor','sender','notice_kind','role','status']))),
+   parties_without_recorded_stage_notice:unnotified,
+   issued_decision:d?compact(d,['actor','disposition','outcome','status']):null,
+   parties_without_recorded_decision_notice:d&&one(c.status,['closed','dismissed'])?c.parties.filter(a=>!delivered.some(n=>n.actor===a&&n.role==='party'&&n.notice_kind==='decision')):[],
+   policy:'Director-only procedural cues, not character knowledge or legal requirements. Missing notice record is not proof of non-delivery. No inferred guilt, admissibility, conviction, sentence or enforcement. Check actual sources and world-specific law.'};
+ };
  const opportunities=()=>{
   if(!complete)return [];
   const out=[],seen=new Set();
@@ -136,7 +154,7 @@ export function civicIndex(projection={}, {complete=true}={}){
    const k=JSON.stringify([kind,actor,context.case_id??context.motion_id??r.record_id]);if(seen.has(k))return;seen.add(k);
    out.push({kind,row:{actor,key:k,title:r.title||kind,status:'review_required',source:r.source},info:{record_key:r.key,timing:'requires_character_choice',civic:context,guidance}});
   };
-  for(const c of cases)if(one(c.status,['open','hearing'])&&office(all,c.institution_id,c.actor,['magistrate','investigator']))add('civic_case_review',c.actor,c,{case_id:c.record_id,status:c.status,decision_issued:!!decision(all,c.record_id)},'Review the actual case and authorized steps; allegations are not guilt, decisions do not automatically impose sanctions.');
+  for(const c of cases)if(one(c.status,['open','hearing'])&&office(all,c.institution_id,c.actor,['magistrate','investigator']))add('civic_case_review',c.actor,c,{case_id:c.record_id,status:c.status,decision_issued:!!decision(all,c.record_id),procedural_review:caseReview(c,c.actor)},'Review the actual case and authorized steps; allegations are not guilt, decisions do not automatically impose sanctions.');
   for(const m of motions)if(m.status==='open'&&office(all,m.institution_id,m.actor,['councillor']))add('civic_motion_review',m.actor,m,{motion_id:m.record_id,tally:tally(all,m)},'Review recorded votes and explicit quorum; an approved proposal is not an enacted law or automatic world change.');
   for(const n of notices){
    if(n.target_kind==='case'&&one(n.notice_kind,['opened','hearing'])){
@@ -150,9 +168,9 @@ export function civicIndex(projection={}, {complete=true}={}){
   }
   return out;
  };
- return {view,opportunities};
+ return {view,opportunities,caseReview:(caseId,actor)=>caseReview(get(all,'civic_case',caseId),actor)};
 }
-export const CIVIC_GUIDANCE='ОБЩЕСТВЕННЫЕ ИНСТИТУТЫ: player_life_version=1, record_id, key=player-life:<life_kind>:<ID>, evidence. civic_office: actor,institution_id,role=magistrate/investigator/clerk/councillor,description,status=active/revoked; действующее учреждение и членство, должность только после назначения. civic_case: actor=ответственный магистрат/следователь,institution_id,title,description,case_kind=civil/criminal/disciplinary/administrative/other,parties (имена, 1–12),status=open/hearing/closed/dismissed; смена ответственного отдельным подтверждённым handover_from, стадия та же. civic_notice: actor=получатель,sender=уполномоченный, target_kind=case/motion,target_id,notice_kind=opened/hearing/decision либо ballot/result,role=party/witness/officer либо voter,title,description,status=delivered; только фактически сообщённое. civic_submission: actor,case_id,title,description,submission_kind=claim/response/witness_statement/document/expert_report/other,status=submitted; отдельное заявление, не истина. civic_decision: actor=магистрат,case_id,disposition=resolved/dismissed,outcome,status=issued; одна отдельная запись до закрытия дела; магистрат должен вести дело или получить служебное уведомление. Полномочия сами по себе не дают знания. civic_motion: actor=советник,institution_id,title,description,voters (фиксированные 1–30 членов),quorum,required_yes,status=open/approved/rejected/no_quorum/withdrawn,outcome при закрытии; точный подсчёт, не автоматическое принятие закона. civic_ballot: actor,motion_id,vote=yes/no/abstain,status=cast; один голос после доставленного уведомления, членство проверяется. Никаких автоматических штрафов, ареста, вины, раскрытия секретных голосов или санкций; изменения мира отдельными событиями. Герой видит только свои сообщения, заявления, голоса и управляемые дела.';
+export const CIVIC_GUIDANCE='ОБЩЕСТВЕННЫЕ ИНСТИТУТЫ: player_life_version=1, record_id, key=player-life:<life_kind>:<ID>, evidence. civic_office: actor,institution_id,role=magistrate/investigator/clerk/councillor,description,status=active/revoked; действующее учреждение и членство, должность только после назначения. civic_case: actor=ответственный магистрат/следователь,institution_id,title,description,case_kind=civil/criminal/disciplinary/administrative/other,parties (имена, 1–12),status=open/hearing/closed/dismissed; смена ответственного отдельным подтверждённым handover_from, стадия та же. civic_notice: actor=получатель,sender=уполномоченный, target_kind=case/motion,target_id,notice_kind=opened/hearing/decision либо ballot/result,role=party/witness/officer либо voter,title,description,status=delivered; только фактически сообщённое. civic_submission: actor,case_id,title,description,submission_kind=claim/response/witness_statement/document/expert_report/other,status=submitted; отдельное заявление, не истина. civic_decision: actor=магистрат,case_id,disposition=resolved/dismissed,outcome,status=issued; одна отдельная запись до закрытия дела; магистрат должен вести дело или получить служебное уведомление. Полномочия сами по себе не дают знания. civic_motion: actor=советник,institution_id,title,description,voters (фиксированные 1–30 членов),quorum,required_yes,status=open/approved/rejected/no_quorum/withdrawn,outcome при закрытии; точный подсчёт, не автоматическое принятие закона. civic_ballot: actor,motion_id,vote=yes/no/abstain,status=cast; один голос после доставленного уведомления, членство проверяется. procedural_review в civic_case_review предназначен только для рассказчика: этап дела, представленные материалы (не доказанная истина), записанные уведомления и вынесенное решение. Отсутствие записи не доказывает отсутствие уведомления; сверяй право конкретного мира. Никаких автоматических штрафов, ареста, вины, раскрытия секретных голосов или санкций; изменения мира отдельными событиями. Герой видит только свои сообщения, заявления, голоса и управляемые дела.';
 
 export const CIVIC_ACTIONS=Object.freeze({civic_respond_notice:'Ответить на уведомление по делу',civic_submit_statement:'Подать заявление или показания',civic_cast_ballot:'Проголосовать',civic_manage_case:'Вести дело',civic_manage_motion:'Рассмотреть предложение совета',civic_open_case:'Открыть дело',civic_propose_motion:'Предложить решение совета'});
 /** Intents validate only the visible record and player's own role.
