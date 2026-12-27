@@ -56,7 +56,7 @@ export function recordedWorldAgenda(scenes=[],projection={}, {maxEntries=30}={})
  const backward=[];
  for(let i=1;i<dated.length;i++){
   const prev=dated[i-1],next=dated[i];
-  if(next.order<prev.order)
+  if(next.order<prev.order&&(next.precision===prev.precision||next.day!==prev.day))
    backward.push({from_scene_id:prev.scene_id,to_scene_id:next.scene_id,
     from:prev.literal,to:next.literal,
     interpretation:'Дата стала раньше: это может быть флешбэк, ошибка или новая временная линия; проверить исходные сцены.'});
@@ -93,4 +93,29 @@ export function agendaNarrationGuidance(agenda){
  return 'ИГРОВОЕ ВРЕМЯ И ОБЯЗАТЕЛЬСТВА — только доказанные записи, без фоновой симуляции:\n'+
   head+'\n'+lines.join('\n')+
   '\nНикакие сроки сами по себе не означают, что герой опоздал, нарушил обещание или выполнил задачу. Для вывода проверь точный текст сцены. Время с неизвестной точностью не додумывай.';
+}
+
+/** Reject a new backward clock transition without rewriting legacy scenes.
+ * Compare against the latest known date AND the latest precise minute on that
+ * day, so an undated/day-only intermediate scene cannot erase a known bound.
+ * Flashbacks belong in prose while the metadata retains the present clock. */
+export function temporalAppendReview(scenes=[],worldTime=null,{complete=true}={}){
+ const next=parseStoryDate(worldTime),warnings=[],errors=[];
+ const result={ok:true,errors,warnings,anchor:null,proposed:next?.literal??null,complete,policy:'Use present fictional time for flashbacks in prose; use an alternative branch to change earlier events. No automatic elapsed actions.'};
+ if(!next){if(worldTime!=null&&String(worldTime).trim())warnings.push('Время не имеет точного формата; длительность не установлена.');return result;}
+ if(!complete){result.ok=false;errors.push('Для проверки новой игровой даты нужна полная история действующей ветки.');return result;}
+ let anchor=null,minute=null;
+ for(let i=scenes.length-1;i>=0;i--){
+  const s=scenes[i],d=parseStoryDate(s?.world_time);if(!d)continue;
+  if(!anchor)anchor={...d,scene_id:s.id};
+  if(d.day!==anchor.day)break;
+  if(d.precision==='minute'){minute={...d,scene_id:s.id};break;}
+ }
+ if(!anchor)return result;
+ const bound=minute&&next.precision==='minute'&&next.day===anchor.day?minute:anchor;
+ result.anchor={scene_id:bound.scene_id,world_time:bound.literal,precision:bound.precision};
+ if(next.day<anchor.day||next.day===bound.day&&next.precision==='minute'&&bound.precision==='minute'&&next.order<bound.order){
+  result.ok=false;errors.push('Новая игровая дата раньше последней подтверждённой даты: '+bound.literal+'. Для флешбэка оставь текущее время в метаданных; для изменения прошлого используй альтернативную ветку.');
+ }else if(next.day===anchor.day&&next.precision!==anchor.precision)warnings.push('Точное время внутри этого дня не установлено; не выводи длительность из даты без часов.');
+ return result;
 }
