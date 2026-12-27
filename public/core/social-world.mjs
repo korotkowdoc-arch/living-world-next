@@ -45,3 +45,54 @@ export function socialWorldView(projection={},opts={}){
   next_offset:[groups,members,threads].some(x=>x.length>offset+size)?offset+size:null,
   memory_complete:opts.complete!==false,policy:'Membership is not loyalty, affection, knowledge or permission. Private threads and groups are narrator memory; do not reveal to characters without evidence. Threads are unresolved narrative situations, not predetermined events.'};
 }
+
+/** Director-only social network review. Shared membership is a contact
+ * opportunity, not friendship, acquaintance, access, attendance or knowledge. */
+export function socialNetworkReview(projection={},scenes=[],{actors=[],complete=true,limit=12}={}){
+ const policy='Director-only source hints. Directional attitudes remain separate; shared groups never establish acquaintance, affection, loyalty, knowledge or actual contact. No automatic social events.';
+ if(!complete)return {status:'incomplete_history',circles:[],total:0,omitted:0,policy};
+ const ancestry=new Set(scenes.map(s=>s.id)),validSource=s=>ancestry.has(s?.scene_id),rows=(projection.worldFacts||[]).filter(r=>validSource(r.source));
+ const groups=new Map(rows.filter(r=>r.social_record_version===1&&r.social_kind==='group'&&r.status==='active').map(r=>[r.record_id,r]));
+ const memberships=new Map(),byActor=new Map(),attitudes=new Map();
+ const push=(m,k,v)=>{if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
+ for(const r of rows){
+  if(r.social_record_version!==1||r.social_kind!=='membership'||!groups.has(r.group_id)||!r.actor)continue;
+  const k=JSON.stringify([r.group_id,r.actor]);push(memberships,k,r);
+ }
+ const byGroup=new Map();
+ for(const ms of memberships.values()){
+  // Conflicting duplicate memberships are not silently resolved.
+  if(ms.length!==1||ms[0].status!=='member')continue;
+  const m=ms[0];push(byActor,m.actor,m);push(byGroup,m.group_id,m);
+ }
+ for(const r of projection.relationships||[]){
+  if(!r.a||!r.b||r.a===r.b||!validSource(r.source))continue;
+  const k=JSON.stringify([r.a,r.b]);push(attitudes,k,r);
+ }
+ const direction=(a,b)=>{
+  const rs=attitudes.get(JSON.stringify([a,b]))||[];
+  if(rs.length!==1)return null;
+  const r=rs[0];return {stance:validSource(r.stance_source??r.source)?r.stance??null:null,fields:(r.relationship_fields||[]).filter(f=>validSource(f.source)).slice(0,8).map(f=>({field:f.field,value:f.value,source:f.source})),source:r.source,stance_source:validSource(r.stance_source??r.source)?r.stance_source??r.source:null};
+ };
+ const focus=[...new Set(actors.filter(a=>typeof a==='string'&&a.trim()))];
+ const names=focus.length?focus:[...byActor.keys()].sort();
+ const cap=Math.max(1,Math.min(24,Math.floor(Number(limit)||12)));
+ const circles=[];
+ for(const actor of names.slice(0,cap)){
+  const own=byActor.get(actor)||[],contacts=new Map();
+  // Bound returned context, but count all unique shared contacts.
+  for(const m of own){
+   const g=groups.get(m.group_id);
+   for(const other of byGroup.get(m.group_id)||[]){
+    if(other.actor===actor)continue;
+    if(!contacts.has(other.actor))contacts.set(other.actor,{name:other.actor,shared_group_count:0,shared_groups:[]});
+    const c=contacts.get(other.actor);c.shared_group_count++;
+    if(c.shared_groups.length<4)c.shared_groups.push({id:g.record_id,name:g.name,visibility:g.visibility??'unknown',group_source:g.source,own_membership_source:m.source,other_membership_source:other.source});
+   }
+  }
+  const peers=[...contacts.values()].map(c=>({...c,own_attitude:direction(actor,c.name),incoming_attitude:direction(c.name,actor),certainty:'shared_membership_not_contact'}));
+  peers.sort((a,b)=>Number(!!b.own_attitude||!!b.incoming_attitude)-Number(!!a.own_attitude||!!a.incoming_attitude)||b.shared_group_count-a.shared_group_count||a.name.localeCompare(b.name));
+  circles.push({actor,groups:own.slice(0,8).map(m=>({id:m.group_id,name:groups.get(m.group_id).name,role:m.role??null,source:m.source})),group_count:own.length,contacts:peers.slice(0,8),contact_count:peers.length,omitted_contacts:Math.max(0,peers.length-8)});
+ }
+ return {status:'review_only',circles,total:names.length,omitted:Math.max(0,names.length-cap),policy};
+}
