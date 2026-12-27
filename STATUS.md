@@ -1,5 +1,10 @@
 # LIVING WORLD NEXT — единый актуальный план
-Обновлено: 2026-11-25. GitHub: `korotkowdoc-arch/living-world-next`, ветка `main`. Отдельный старый проект `living-world` не смешиваем.
+Обновлено: 2026-12-27. GitHub: `korotkowdoc-arch/living-world-next`, ветка `main`. Отдельный старый проект `living-world` не смешиваем.
+
+## v0.60.0 — World Engine
+- [x] PR #59–#65: семь модулей, 37 регрессионных тестов; отдельный CI и объединённый CI исходного интеграционного коммита прошли.
+- [ ] CI версии релиза, merge, production deployment и проверка живого контекста.
+- Без изменения формата событий, схемы БД и исторических записей; версия проекций 0.49.0 сохранена.
 
 ## v0.59.0 — историческая память в меню
 - [x] Candidate: reject narrative absence of residence including reverse Russian wording; distinguish unconfirmed housing prose from actionable destinations. Group same-source historical evidence without deleting notes, preserve alternative interpretations and distinct actor scopes. Explicit single-holder reviewed history expanded to property, relationships, skills; actor-scoped paging up to 480 notes in app/MCP; verify literal quote when source body available. No promotion to canonical current state.
