@@ -26,7 +26,7 @@ try{
    await page.evaluate(()=>localStorage.setItem('test-preserve','value'));
    await page.route('**/app.js?*',route=>route.abort());
    const hash='#world=10000000-0000-4000-8000-000000000001&scene=30000000-0000-4000-8000-000000000001';
-   await page.goto(url+'/'+hash);
+   await page.goto(url+'/?startup_test=blocked'+hash);
    await page.getByText('Не удалось запустить приложение',{exact:false}).waitFor();
    assert.equal(await page.locator('#startupPanel').isVisible(),true);
    await page.unroute('**/app.js?*');
