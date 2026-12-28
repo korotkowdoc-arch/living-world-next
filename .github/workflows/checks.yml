@@ -19,7 +19,9 @@ jobs:
         run: npm test
       - name: Install browser test runner
         run: npm install --no-save --package-lock=false playwright@1.51.1
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
+      - name: Browser startup and recovery smoke test (Chromium and WebKit)
+        run: node test/browser/startup-smoke.mjs
       - name: Real browser game menu smoke test
         run: node test/browser/native-menu-smoke.mjs

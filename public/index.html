@@ -14,10 +14,20 @@
 <body>
   <div class="app-shell">
     <header class="topbar"><a href="#" class="brand" id="homeLink"><span class="brand-mark">✦</span> LIVING <b>WORLD</b><small>NEXT</small></a><button class="text-button" id="accountButton" type="button">Аккаунт</button></header>
-    <main id="app" aria-live="polite"></main>
+    <main id="app" aria-live="polite">
+      <section id="startupPanel" class="panel" role="status">
+        <h1>Загрузка LIVING WORLD NEXT</h1>
+        <p id="startupMessage">Если приложение не откроется, можно безопасно обновить его файлы. Сохранённые миры останутся в облаке.</p>
+        <div class="btn-row">
+          <button id="startupRecover" class="btn secondary" type="button" hidden>Обновить файлы приложения</button>
+          <a class="btn secondary" href="/?lw_reload=20261229">Открыть главную заново</a>
+        </div>
+        <noscript>Для работы приложения включи JavaScript в браузере.</noscript>
+      </section>
+    </main>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <footer class="footer">Истории растут из решений. Не из анкет.</footer>
   </div>
-  <script type="module" src="/app.js"></script>
+  <script defer src="/bootstrap.js?v=20261229-startup"></script>
 </body>
 </html>
